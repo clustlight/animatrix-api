@@ -96,20 +96,14 @@ func extractSeriesIDAndSuffix(seasonID string) (seriesID, suffix string) {
 
 func BuildSeasonResponse(season *ent.Season, withEpisodes bool) types.SeasonResponse {
 	baseURL := getObjectStorageURL()
-	seriesID, suffix := extractSeriesIDAndSuffix(season.SeasonID)
-
-	thumbURL := ""
-	if suffix != "" {
-		thumbURL = buildThumbnailURL(baseURL, seriesID, suffix, "png")
-	} else {
-		thumbURL = JoinURL(baseURL, seriesID+"/thumbnail.png")
-	}
-	thumbURL = getImgproxyURL(thumbURL, "h", 240)
-
 	seriesIDVal := ""
 	if season.Edges.Series != nil {
 		seriesIDVal = season.Edges.Series.SeriesID
 	}
+	parsedSeriesID, _ := extractSeriesIDAndSuffix(season.SeasonID)
+
+	thumbURL := JoinURL(baseURL, parsedSeriesID+"/thumbnail.png")
+	thumbURL = getImgproxyURL(thumbURL, "h", 360)
 	resp := types.SeasonResponse{
 		SeriesID:        seriesIDVal,
 		SeasonID:        season.SeasonID,
