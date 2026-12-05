@@ -51,3 +51,9 @@ Animatrix API is a RESTful server for managing ABM archives.
 
 ### Search
 - `GET    /v1/search`                 - Search series, seasons
+
+### Syoboi Calendar
+- `GET /v1/syoboi/titles?q={keyword}` searches up to 30 titles and returns `Titles` keyed by TID.
+- `GET /v1/syoboi/titles/{tid}` returns `Titles` with the requested title's metadata and comment.
+- `GET /v1/syoboi/titles/{tid}/programs?count={episode_number}` returns `Programs` keyed by PID and `SubTitles` keyed by TID and episode number.
+
