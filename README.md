@@ -50,10 +50,23 @@ Animatrix API is a RESTful server for managing ABM archives.
 - `POST   /v1/episode/bulk`           - Bulk create episodes
 
 ### Search
-- `GET    /v1/search`                 - Search series, seasons
+- `GET    /v1/search?q={query}`       - Full-text search across series, seasons, and episodes
 
 ### Syoboi Calendar
 - `GET /v1/syoboi/titles?q={keyword}` searches up to 30 titles and returns `Titles` keyed by TID.
 - `GET /v1/syoboi/titles/{tid}` returns `Titles` with the requested title's metadata and comment.
 - `GET /v1/syoboi/titles/{tid}/programs?count={episode_number}` returns `Programs` keyed by PID and `SubTitles` keyed by TID and episode number.
 
+## Full-text search
+
+Run `docker compose up -d --build` in the API project. Compose builds the API and pulls the official OpenSearch image. An initialization service downloads Kuromoji into a version-specific volume before OpenSearch starts. This download requires internet access the first time each OpenSearch version is used. OpenSearch has a 2 GiB container memory limit by default and is reachable by the API over a private network. On Linux, set `vm.max_map_count` to at least `262144` on the Docker host. Persist the `opensearch-data` volume across deployments.
+
+PostgreSQL remains the source of truth. On first use, the API installs database triggers and queues existing records for indexing. Search results populate as the backfill progresses. Subsequent changes are queued in the same transaction as each edit and normally appear within a few seconds. If OpenSearch is temporarily unavailable, the API retains queued changes and retries. Search returns HTTP 503 while OpenSearch is unavailable.
+
+The search endpoint returns up to 200 distinct series in relevance order using its existing JSON array. Matches in a season or episode yield the parent series. It searches titles, stored readings, English titles, and descriptions. Titles and readings also support substring matching.
+
+For a managed deployment, use OpenSearch 2.15 or later with `analysis-kuromoji` installed. Set `OPENSEARCH_URL`, with `OPENSEARCH_USERNAME` and `OPENSEARCH_PASSWORD` if required. The API's database role must be able to install the search queue and triggers. All API replicas sharing the same PostgreSQL database must use the same OpenSearch cluster and `OPENSEARCH_INDEX`.
+
+To rebuild, deploy the API replicas with a new `OPENSEARCH_INDEX` value. The API creates the new index and backfills it from PostgreSQL. An explicitly empty `OPENSEARCH_URL` switches the API to the previous title search. In Compose, set `OPENSEARCH_URL=` in `.env` for that rollback.
+
+To run the OpenSearch integration test, set `ANIMATRIX_TEST_DATABASE_URL` to a fresh PostgreSQL database and `ANIMATRIX_TEST_OPENSEARCH_URL` to a disposable Kuromoji-enabled cluster, then run `go test ./internal -run TestOpenSearchIntegration`. The test creates and modifies sample data in both services.
