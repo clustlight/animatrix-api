@@ -54,3 +54,24 @@ CREATE INDEX IF NOT EXISTS catalog_credits_by_person ON catalog_credits(person_i
 CREATE TABLE IF NOT EXISTS catalog_migrations (
     name text PRIMARY KEY
 );
+
+CREATE TABLE IF NOT EXISTS catalog_profiles (
+    person_id bigint PRIMARY KEY REFERENCES catalog_people(id) ON DELETE CASCADE,
+    wikidata_id text NOT NULL DEFAULT '',
+    manual_links jsonb NOT NULL DEFAULT '{}',
+    wikidata_links jsonb NOT NULL DEFAULT '{}',
+    image_candidate jsonb,
+    published_image jsonb,
+    refresh_at timestamptz,
+    last_synced_at timestamptz,
+    sync_error text NOT NULL DEFAULT '',
+    attempts integer NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS catalog_profiles_refresh
+    ON catalog_profiles(refresh_at) WHERE refresh_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS catalog_profile_source_pause (
+    source text PRIMARY KEY,
+    resume_at timestamptz NOT NULL
+);

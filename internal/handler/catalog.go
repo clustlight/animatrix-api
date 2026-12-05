@@ -20,7 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func NewCatalogRouter(store *catalog.Store, client *ent.Client, index *search.Index) http.Handler {
+func NewCatalogRouter(store *catalog.Store, client *ent.Client, index *search.Index, source *catalog.Wikimedia) http.Handler {
 	router := chi.NewRouter()
 	router.Get("/", func(w http.ResponseWriter, r *http.Request) {
 		f, err := catalogFilter(r.URL.Query())
@@ -50,6 +50,8 @@ func NewCatalogRouter(store *catalog.Store, client *ent.Client, index *search.In
 	router.Patch("/people/{id}", patchCatalogPerson(store.UpdatePerson))
 	router.Get("/studios/{id}", getCatalogPerson(store.Studio))
 	router.Patch("/studios/{id}", patchCatalogPerson(store.UpdateStudio))
+	router.Mount("/people/{id}/profile", catalogProfileRouter(store, source, store.Person))
+	router.Mount("/studios/{id}/profile", catalogProfileRouter(store, source, store.Studio))
 	router.Get("/seasons/{id}", func(w http.ResponseWriter, r *http.Request) {
 		data, err := store.Get(r.Context(), chi.URLParam(r, "id"))
 		writeCatalog(w, data, err)

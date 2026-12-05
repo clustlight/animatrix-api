@@ -22,6 +22,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("install catalog schema: %v", err)
 	}
+	wikimedia := catalog.NewWikimedia()
+	go store.RunProfileRefresh(context.Background(), wikimedia)
 
 	var index *search.Index
 	if endpoint := os.Getenv("OPENSEARCH_URL"); endpoint != "" {
@@ -44,5 +46,5 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("server started at :8080")
-	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index, db, syoboi, handler.NewCatalogRouter(store, client, index))))
+	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index, db, syoboi, handler.NewCatalogRouter(store, client, index, wikimedia))))
 }

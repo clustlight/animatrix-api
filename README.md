@@ -60,6 +60,8 @@ Animatrix API is a RESTful server for managing ABM archives.
 - `GET /v1/catalog/facets` lists genres, tags and credit roles.
 - `GET /v1/catalog/people?q={name}` searches credited people by name, reading or aliases. `GET /v1/catalog/staff?q={name}` limits the same search to people with staff credits. `GET /v1/catalog/studios?q={name}` searches credited studios.
 - `GET /v1/catalog/people/{id}` retrieves a person, including people listed under `/staff`. `GET /v1/catalog/studios/{id}` retrieves a studio. `PATCH` on either detail path updates the reading and aliases. Existing studio IDs also work on the `/people/{id}` detail path.
+- Append `/profile` to a person or studio detail path to read or update their links and Wikimedia profile. `GET /profile/candidates?q={name}` looks up Wikidata matches and returns local credits for comparison. Once an editor confirms a Wikidata ID, the API queues the refresh and checks it again every 30 days.
+- Profile link overrides use `manual_links`. A URL takes precedence over Wikidata, an empty string hides the link, and `null` removes the override. `POST /profile/image` publishes a reviewed Commons candidate or an image supplied with permission and its source and licensing information. `DELETE /profile/image` unpublishes it.
 - `GET /v1/catalog/seasons/{season_id}` returns classification and credits. `PATCH` updates the supplied fields and marks them as manually managed. `POST /v1/catalog/seasons/{season_id}/import` imports from the saved description and accepts an optional linked TID and category.
 
 ### Syoboi Calendar
