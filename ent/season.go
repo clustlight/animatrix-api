@@ -23,6 +23,10 @@ type Season struct {
 	SeasonTitle string `json:"season_title,omitempty"`
 	// SeasonTitleYomi holds the value of the "season_title_yomi" field.
 	SeasonTitleYomi string `json:"season_title_yomi,omitempty"`
+	// SeasonTitleEn holds the value of the "season_title_en" field.
+	SeasonTitleEn string `json:"season_title_en,omitempty"`
+	// SeasonShortTitle holds the value of the "season_short_title" field.
+	SeasonShortTitle string `json:"season_short_title,omitempty"`
 	// SeasonNumber holds the value of the "season_number" field.
 	SeasonNumber int `json:"season_number,omitempty"`
 	// ShoboiTid holds the value of the "shoboi_tid" field.
@@ -82,7 +86,7 @@ func (*Season) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case season.FieldID, season.FieldSeasonNumber, season.FieldShoboiTid, season.FieldFirstYear, season.FieldFirstMonth, season.FieldFirstEndYear, season.FieldFirstEndMonth:
 			values[i] = new(sql.NullInt64)
-		case season.FieldSeasonID, season.FieldSeasonTitle, season.FieldSeasonTitleYomi, season.FieldDescription:
+		case season.FieldSeasonID, season.FieldSeasonTitle, season.FieldSeasonTitleYomi, season.FieldSeasonTitleEn, season.FieldSeasonShortTitle, season.FieldDescription:
 			values[i] = new(sql.NullString)
 		case season.ForeignKeys[0]: // series_seasons
 			values[i] = new(sql.NullInt64)
@@ -124,6 +128,18 @@ func (s *Season) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field season_title_yomi", values[i])
 			} else if value.Valid {
 				s.SeasonTitleYomi = value.String
+			}
+		case season.FieldSeasonTitleEn:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field season_title_en", values[i])
+			} else if value.Valid {
+				s.SeasonTitleEn = value.String
+			}
+		case season.FieldSeasonShortTitle:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field season_short_title", values[i])
+			} else if value.Valid {
+				s.SeasonShortTitle = value.String
 			}
 		case season.FieldSeasonNumber:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -228,6 +244,12 @@ func (s *Season) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("season_title_yomi=")
 	builder.WriteString(s.SeasonTitleYomi)
+	builder.WriteString(", ")
+	builder.WriteString("season_title_en=")
+	builder.WriteString(s.SeasonTitleEn)
+	builder.WriteString(", ")
+	builder.WriteString("season_short_title=")
+	builder.WriteString(s.SeasonShortTitle)
 	builder.WriteString(", ")
 	builder.WriteString("season_number=")
 	builder.WriteString(fmt.Sprintf("%v", s.SeasonNumber))

@@ -68,6 +68,16 @@ func SeasonTitleYomi(v string) predicate.Season {
 	return predicate.Season(sql.FieldEQ(FieldSeasonTitleYomi, v))
 }
 
+// SeasonTitleEn applies equality check predicate on the "season_title_en" field. It's identical to SeasonTitleEnEQ.
+func SeasonTitleEn(v string) predicate.Season {
+	return predicate.Season(sql.FieldEQ(FieldSeasonTitleEn, v))
+}
+
+// SeasonShortTitle applies equality check predicate on the "season_short_title" field. It's identical to SeasonShortTitleEQ.
+func SeasonShortTitle(v string) predicate.Season {
+	return predicate.Season(sql.FieldEQ(FieldSeasonShortTitle, v))
+}
+
 // SeasonNumber applies equality check predicate on the "season_number" field. It's identical to SeasonNumberEQ.
 func SeasonNumber(v int) predicate.Season {
 	return predicate.Season(sql.FieldEQ(FieldSeasonNumber, v))
@@ -306,6 +316,156 @@ func SeasonTitleYomiEqualFold(v string) predicate.Season {
 // SeasonTitleYomiContainsFold applies the ContainsFold predicate on the "season_title_yomi" field.
 func SeasonTitleYomiContainsFold(v string) predicate.Season {
 	return predicate.Season(sql.FieldContainsFold(FieldSeasonTitleYomi, v))
+}
+
+// SeasonTitleEnEQ applies the EQ predicate on the "season_title_en" field.
+func SeasonTitleEnEQ(v string) predicate.Season {
+	return predicate.Season(sql.FieldEQ(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnNEQ applies the NEQ predicate on the "season_title_en" field.
+func SeasonTitleEnNEQ(v string) predicate.Season {
+	return predicate.Season(sql.FieldNEQ(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnIn applies the In predicate on the "season_title_en" field.
+func SeasonTitleEnIn(vs ...string) predicate.Season {
+	return predicate.Season(sql.FieldIn(FieldSeasonTitleEn, vs...))
+}
+
+// SeasonTitleEnNotIn applies the NotIn predicate on the "season_title_en" field.
+func SeasonTitleEnNotIn(vs ...string) predicate.Season {
+	return predicate.Season(sql.FieldNotIn(FieldSeasonTitleEn, vs...))
+}
+
+// SeasonTitleEnGT applies the GT predicate on the "season_title_en" field.
+func SeasonTitleEnGT(v string) predicate.Season {
+	return predicate.Season(sql.FieldGT(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnGTE applies the GTE predicate on the "season_title_en" field.
+func SeasonTitleEnGTE(v string) predicate.Season {
+	return predicate.Season(sql.FieldGTE(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnLT applies the LT predicate on the "season_title_en" field.
+func SeasonTitleEnLT(v string) predicate.Season {
+	return predicate.Season(sql.FieldLT(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnLTE applies the LTE predicate on the "season_title_en" field.
+func SeasonTitleEnLTE(v string) predicate.Season {
+	return predicate.Season(sql.FieldLTE(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnContains applies the Contains predicate on the "season_title_en" field.
+func SeasonTitleEnContains(v string) predicate.Season {
+	return predicate.Season(sql.FieldContains(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnHasPrefix applies the HasPrefix predicate on the "season_title_en" field.
+func SeasonTitleEnHasPrefix(v string) predicate.Season {
+	return predicate.Season(sql.FieldHasPrefix(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnHasSuffix applies the HasSuffix predicate on the "season_title_en" field.
+func SeasonTitleEnHasSuffix(v string) predicate.Season {
+	return predicate.Season(sql.FieldHasSuffix(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnIsNil applies the IsNil predicate on the "season_title_en" field.
+func SeasonTitleEnIsNil() predicate.Season {
+	return predicate.Season(sql.FieldIsNull(FieldSeasonTitleEn))
+}
+
+// SeasonTitleEnNotNil applies the NotNil predicate on the "season_title_en" field.
+func SeasonTitleEnNotNil() predicate.Season {
+	return predicate.Season(sql.FieldNotNull(FieldSeasonTitleEn))
+}
+
+// SeasonTitleEnEqualFold applies the EqualFold predicate on the "season_title_en" field.
+func SeasonTitleEnEqualFold(v string) predicate.Season {
+	return predicate.Season(sql.FieldEqualFold(FieldSeasonTitleEn, v))
+}
+
+// SeasonTitleEnContainsFold applies the ContainsFold predicate on the "season_title_en" field.
+func SeasonTitleEnContainsFold(v string) predicate.Season {
+	return predicate.Season(sql.FieldContainsFold(FieldSeasonTitleEn, v))
+}
+
+// SeasonShortTitleEQ applies the EQ predicate on the "season_short_title" field.
+func SeasonShortTitleEQ(v string) predicate.Season {
+	return predicate.Season(sql.FieldEQ(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleNEQ applies the NEQ predicate on the "season_short_title" field.
+func SeasonShortTitleNEQ(v string) predicate.Season {
+	return predicate.Season(sql.FieldNEQ(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleIn applies the In predicate on the "season_short_title" field.
+func SeasonShortTitleIn(vs ...string) predicate.Season {
+	return predicate.Season(sql.FieldIn(FieldSeasonShortTitle, vs...))
+}
+
+// SeasonShortTitleNotIn applies the NotIn predicate on the "season_short_title" field.
+func SeasonShortTitleNotIn(vs ...string) predicate.Season {
+	return predicate.Season(sql.FieldNotIn(FieldSeasonShortTitle, vs...))
+}
+
+// SeasonShortTitleGT applies the GT predicate on the "season_short_title" field.
+func SeasonShortTitleGT(v string) predicate.Season {
+	return predicate.Season(sql.FieldGT(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleGTE applies the GTE predicate on the "season_short_title" field.
+func SeasonShortTitleGTE(v string) predicate.Season {
+	return predicate.Season(sql.FieldGTE(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleLT applies the LT predicate on the "season_short_title" field.
+func SeasonShortTitleLT(v string) predicate.Season {
+	return predicate.Season(sql.FieldLT(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleLTE applies the LTE predicate on the "season_short_title" field.
+func SeasonShortTitleLTE(v string) predicate.Season {
+	return predicate.Season(sql.FieldLTE(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleContains applies the Contains predicate on the "season_short_title" field.
+func SeasonShortTitleContains(v string) predicate.Season {
+	return predicate.Season(sql.FieldContains(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleHasPrefix applies the HasPrefix predicate on the "season_short_title" field.
+func SeasonShortTitleHasPrefix(v string) predicate.Season {
+	return predicate.Season(sql.FieldHasPrefix(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleHasSuffix applies the HasSuffix predicate on the "season_short_title" field.
+func SeasonShortTitleHasSuffix(v string) predicate.Season {
+	return predicate.Season(sql.FieldHasSuffix(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleIsNil applies the IsNil predicate on the "season_short_title" field.
+func SeasonShortTitleIsNil() predicate.Season {
+	return predicate.Season(sql.FieldIsNull(FieldSeasonShortTitle))
+}
+
+// SeasonShortTitleNotNil applies the NotNil predicate on the "season_short_title" field.
+func SeasonShortTitleNotNil() predicate.Season {
+	return predicate.Season(sql.FieldNotNull(FieldSeasonShortTitle))
+}
+
+// SeasonShortTitleEqualFold applies the EqualFold predicate on the "season_short_title" field.
+func SeasonShortTitleEqualFold(v string) predicate.Season {
+	return predicate.Season(sql.FieldEqualFold(FieldSeasonShortTitle, v))
+}
+
+// SeasonShortTitleContainsFold applies the ContainsFold predicate on the "season_short_title" field.
+func SeasonShortTitleContainsFold(v string) predicate.Season {
+	return predicate.Season(sql.FieldContainsFold(FieldSeasonShortTitle, v))
 }
 
 // SeasonNumberEQ applies the EQ predicate on the "season_number" field.

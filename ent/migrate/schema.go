@@ -45,6 +45,8 @@ var (
 		{Name: "season_id", Type: field.TypeString, Unique: true},
 		{Name: "season_title", Type: field.TypeString},
 		{Name: "season_title_yomi", Type: field.TypeString, Nullable: true},
+		{Name: "season_title_en", Type: field.TypeString, Nullable: true},
+		{Name: "season_short_title", Type: field.TypeString, Nullable: true},
 		{Name: "season_number", Type: field.TypeInt},
 		{Name: "shoboi_tid", Type: field.TypeInt, Nullable: true},
 		{Name: "description", Type: field.TypeString, Nullable: true, Size: 2147483647},
@@ -62,7 +64,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "seasons_series_seasons",
-				Columns:    []*schema.Column{SeasonsColumns[11]},
+				Columns:    []*schema.Column{SeasonsColumns[13]},
 				RefColumns: []*schema.Column{SeriesColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -75,6 +77,7 @@ var (
 		{Name: "title", Type: field.TypeString},
 		{Name: "title_yomi", Type: field.TypeString, Nullable: true},
 		{Name: "title_en", Type: field.TypeString, Nullable: true},
+		{Name: "aliases", Type: field.TypeJSON, Nullable: true},
 		{Name: "description", Type: field.TypeString, Nullable: true, Size: 2147483647},
 	}
 	// SeriesTable holds the schema information for the "series" table.

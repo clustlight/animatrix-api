@@ -13,18 +13,25 @@ import (
 	"github.com/clustlight/animatrix-api/internal/types"
 )
 
+func searchQuery(w http.ResponseWriter, r *http.Request) (string, bool) {
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		http.Error(w, "query parameter 'q' is required", http.StatusBadRequest)
+		return "", false
+	}
+	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > 512 {
+		http.Error(w, "query must be valid UTF-8 and at most 512 characters", http.StatusBadRequest)
+		return "", false
+	}
+	return query, true
+}
+
 func SearchHandler(client *ent.Client, index *search.Index) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		query := strings.TrimSpace(r.URL.Query().Get("q"))
-		if query == "" {
-			http.Error(w, "query parameter 'q' is required", http.StatusBadRequest)
+		query, ok := searchQuery(w, r)
+		if !ok {
 			return
 		}
-		if !utf8.ValidString(query) || utf8.RuneCountInString(query) > 512 {
-			http.Error(w, "query must be valid UTF-8 and at most 512 characters", http.StatusBadRequest)
-			return
-		}
-
 		ctx := r.Context()
 		var result []types.SeriesResponse
 		var err error
@@ -45,6 +52,33 @@ func SearchHandler(client *ent.Client, index *search.Index) http.HandlerFunc {
 			return
 		}
 
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(result)
+	}
+}
+
+func SearchSuggestionsHandler(client *ent.Client, index *search.Index) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		query, ok := searchQuery(w, r)
+		if !ok {
+			return
+		}
+		if index == nil {
+			http.Error(w, "search suggestions are unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		hits, err := index.Suggestions(r.Context(), query)
+		if err != nil {
+			log.Printf("search suggestions request failed: %v", err)
+			http.Error(w, "search suggestions are temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		result, err := controller.SearchSuggestions(r.Context(), client, hits)
+		if err != nil {
+			log.Printf("load search suggestions: %v", err)
+			http.Error(w, "could not load search suggestions", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(result)
 	}

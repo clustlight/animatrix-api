@@ -20,6 +20,8 @@ const (
 	FieldTitleYomi = "title_yomi"
 	// FieldTitleEn holds the string denoting the title_en field in the database.
 	FieldTitleEn = "title_en"
+	// FieldAliases holds the string denoting the aliases field in the database.
+	FieldAliases = "aliases"
 	// FieldDescription holds the string denoting the description field in the database.
 	FieldDescription = "description"
 	// EdgeSeasons holds the string denoting the seasons edge name in mutations.
@@ -42,6 +44,7 @@ var Columns = []string{
 	FieldTitle,
 	FieldTitleYomi,
 	FieldTitleEn,
+	FieldAliases,
 	FieldDescription,
 }
 

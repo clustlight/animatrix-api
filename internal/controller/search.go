@@ -8,6 +8,7 @@ import (
 	"github.com/clustlight/animatrix-api/ent/predicate"
 	"github.com/clustlight/animatrix-api/ent/season"
 	"github.com/clustlight/animatrix-api/ent/series"
+	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/clustlight/animatrix-api/internal/types"
 	"github.com/clustlight/animatrix-api/internal/utils"
 	"github.com/ikawaha/kagome-dict/ipa"
@@ -197,6 +198,20 @@ func SearchSeries(ctx context.Context, client *ent.Client, query string) ([]type
 	for _, s := range seriesList {
 		seriesMap[s.ID] = s
 	}
+	if normalized := search.NormalizeTitle(query); normalized != "" {
+		aliasSeries, err := client.Series.Query().Where(series.AliasesNotNil()).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range aliasSeries {
+			for _, alias := range item.Aliases {
+				if strings.Contains(search.NormalizeTitle(alias), normalized) {
+					seriesMap[item.ID] = item
+					break
+				}
+			}
+		}
+	}
 
 	// Similarly, build AND condition for seasons
 	andSeasonPredicates := []predicate.Season{}
@@ -208,6 +223,8 @@ func SearchSeries(ctx context.Context, client *ent.Client, query string) ([]type
 			season.SeasonTitleContainsFold(token),
 			season.SeasonTitleYomiContainsFold(token),
 			season.SeasonTitleYomiContainsFold(normalizeJapanese(token)),
+			season.SeasonTitleEnContainsFold(token),
+			season.SeasonShortTitleContainsFold(token),
 		}
 
 		if isHiragana(token) {
@@ -215,12 +232,14 @@ func SearchSeries(ctx context.Context, client *ent.Client, query string) ([]type
 			orPreds = append(orPreds,
 				season.SeasonTitleContainsFold(kata),
 				season.SeasonTitleYomiContainsFold(kata),
+				season.SeasonShortTitleContainsFold(kata),
 			)
 		} else if isKatakana(token) {
 			hira := kataToHira(token)
 			orPreds = append(orPreds,
 				season.SeasonTitleContainsFold(hira),
 				season.SeasonTitleYomiContainsFold(hira),
+				season.SeasonShortTitleContainsFold(hira),
 			)
 		}
 		andSeasonPredicates = append(andSeasonPredicates, season.Or(orPreds...))
@@ -250,7 +269,42 @@ func SearchSeries(ctx context.Context, client *ent.Client, query string) ([]type
 }
 
 func SearchSeriesByID(ctx context.Context, client *ent.Client, ids []int) ([]types.SeriesResponse, error) {
-	results := make([]types.SeriesResponse, 0, len(ids))
+	rows, err := searchSeriesRows(ctx, client, ids)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]types.SeriesResponse, 0, len(rows))
+	for _, row := range rows {
+		results = append(results, utils.BuildSeriesResponse(row, false, false))
+	}
+	return results, nil
+}
+
+func SearchSuggestions(ctx context.Context, client *ent.Client, hits []search.SuggestionHit) ([]types.SeriesSuggestion, error) {
+	ids := make([]int, 0, len(hits))
+	matches := make(map[int]string, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.SeriesID)
+		matches[hit.SeriesID] = hit.MatchedTitle
+	}
+	rows, err := searchSeriesRows(ctx, client, ids)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]types.SeriesSuggestion, 0, len(rows))
+	for _, row := range rows {
+		series := utils.BuildSeriesResponse(row, false, false)
+		suggestion := types.SeriesSuggestion{SeriesID: series.SeriesID, Title: series.Title, ThumbnailURL: series.ThumbnailURL}
+		if match := matches[row.ID]; match != series.Title {
+			suggestion.MatchedTitle = match
+		}
+		result = append(result, suggestion)
+	}
+	return result, nil
+}
+
+func searchSeriesRows(ctx context.Context, client *ent.Client, ids []int) ([]*ent.Series, error) {
+	results := make([]*ent.Series, 0, len(ids))
 	if len(ids) == 0 {
 		return results, nil
 	}
@@ -264,7 +318,7 @@ func SearchSeriesByID(ctx context.Context, client *ent.Client, ids []int) ([]typ
 	}
 	for _, id := range ids {
 		if row := byID[id]; row != nil {
-			results = append(results, utils.BuildSeriesResponse(row, false, false))
+			results = append(results, row)
 			delete(byID, id)
 		}
 	}

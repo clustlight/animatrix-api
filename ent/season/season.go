@@ -18,6 +18,10 @@ const (
 	FieldSeasonTitle = "season_title"
 	// FieldSeasonTitleYomi holds the string denoting the season_title_yomi field in the database.
 	FieldSeasonTitleYomi = "season_title_yomi"
+	// FieldSeasonTitleEn holds the string denoting the season_title_en field in the database.
+	FieldSeasonTitleEn = "season_title_en"
+	// FieldSeasonShortTitle holds the string denoting the season_short_title field in the database.
+	FieldSeasonShortTitle = "season_short_title"
 	// FieldSeasonNumber holds the string denoting the season_number field in the database.
 	FieldSeasonNumber = "season_number"
 	// FieldShoboiTid holds the string denoting the shoboi_tid field in the database.
@@ -60,6 +64,8 @@ var Columns = []string{
 	FieldSeasonID,
 	FieldSeasonTitle,
 	FieldSeasonTitleYomi,
+	FieldSeasonTitleEn,
+	FieldSeasonShortTitle,
 	FieldSeasonNumber,
 	FieldShoboiTid,
 	FieldDescription,
@@ -118,6 +124,16 @@ func BySeasonTitle(opts ...sql.OrderTermOption) OrderOption {
 // BySeasonTitleYomi orders the results by the season_title_yomi field.
 func BySeasonTitleYomi(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldSeasonTitleYomi, opts...).ToFunc()
+}
+
+// BySeasonTitleEn orders the results by the season_title_en field.
+func BySeasonTitleEn(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSeasonTitleEn, opts...).ToFunc()
+}
+
+// BySeasonShortTitle orders the results by the season_short_title field.
+func BySeasonShortTitle(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSeasonShortTitle, opts...).ToFunc()
 }
 
 // BySeasonNumber orders the results by the season_number field.

@@ -40,8 +40,9 @@ func InstallQueue(ctx context.Context, db *sql.DB) error {
 }
 
 func (idx *Index) Run(ctx context.Context, db *sql.DB) {
+	suggestionsReady := false
 	for ctx.Err() == nil {
-		if err := idx.sync(ctx, db); err != nil && ctx.Err() == nil {
+		if err := idx.sync(ctx, db, &suggestionsReady); err != nil && ctx.Err() == nil {
 			log.Printf("OpenSearch synchronization failed: %v", err)
 		}
 		select {
@@ -52,10 +53,17 @@ func (idx *Index) Run(ctx context.Context, db *sql.DB) {
 	}
 }
 
-func (idx *Index) sync(ctx context.Context, db *sql.DB) error {
+func (idx *Index) sync(ctx context.Context, db *sql.DB, suggestionsReady *bool) error {
 	ready, err := idx.ensureIndex(ctx, db)
 	if err != nil || !ready {
 		return err
+	}
+	if !*suggestionsReady {
+		ready, err := idx.ensureSuggestionMapping(ctx, db)
+		if err != nil || !ready {
+			return err
+		}
+		*suggestionsReady = true
 	}
 	for {
 		count, err := idx.syncBatch(ctx, db)
@@ -63,6 +71,71 @@ func (idx *Index) sync(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
+}
+
+const suggestionMapping = `{"properties":{
+	"suggestion_title":{"type":"keyword"},
+	"suggestion_labels":{"type":"keyword","index":false,"doc_values":false}
+}}`
+
+func (idx *Index) ensureSuggestionMapping(ctx context.Context, db *sql.DB) (bool, error) {
+	path := "/" + idx.name + "/_mapping"
+	resp, err := idx.request(ctx, http.MethodGet, path, "", nil)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if err := checkResponse(resp); err != nil {
+		return false, err
+	}
+	var mappings map[string]struct {
+		Mappings struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"mappings"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&mappings); err != nil {
+		return false, err
+	}
+	if len(mappings) == 0 {
+		return false, fmt.Errorf("no OpenSearch index mapping for %s", idx.name)
+	}
+	ready := true
+	for _, index := range mappings {
+		fields := index.Mappings.Properties
+		ready = ready && fields["suggestion_title"] != nil && fields["suggestion_labels"] != nil
+	}
+	if ready {
+		return true, nil
+	}
+
+	// Queue the backfill first so an interruption at either service remains retryable.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	locked, err := lockQueue(ctx, tx)
+	if err != nil || !locked {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO animatrix_search_queue (kind, entity_id)
+		SELECT 'series', id FROM series
+		UNION ALL SELECT 'seasons', id FROM seasons
+		ON CONFLICT (kind, entity_id) DO NOTHING
+	`); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	updated, err := idx.request(ctx, http.MethodPut, path, "application/json", strings.NewReader(suggestionMapping))
+	if err != nil {
+		return false, err
+	}
+	defer updated.Body.Close()
+	err = checkResponse(updated)
+	return err == nil, err
 }
 
 func (idx *Index) ensureIndex(ctx context.Context, db *sql.DB) (bool, error) {
@@ -142,7 +215,9 @@ const pendingDocuments = `
 		COALESCE(s.id, sn.series_seasons, parent.series_seasons),
 		COALESCE(s.title, sn.season_title, e.title, ''),
 		COALESCE(s.title_yomi, sn.season_title_yomi, ''),
-		COALESCE(s.title_en, ''),
+		COALESCE(s.title_en, sn.season_title_en, ''),
+		COALESCE(sn.season_short_title, ''),
+		s.aliases,
 		COALESCE(s.description, sn.description, e.description, '')
 	FROM pending q
 	LEFT JOIN series s ON q.kind = 'series' AND s.id = q.entity_id
@@ -208,13 +283,19 @@ func readChanges(ctx context.Context, tx *sql.Tx) ([]change, error) {
 		var c change
 		var parentID sql.NullInt64
 		var doc document
+		var aliases []byte
 		if err := rows.Scan(&c.kind, &c.entityID, &c.revision, &parentID,
-			&doc.Title, &doc.Reading, &doc.EnglishTitle, &doc.Description); err != nil {
+			&doc.Title, &doc.Reading, &doc.EnglishTitle, &doc.ShortTitle, &aliases, &doc.Description); err != nil {
 			return nil, err
 		}
 		if parentID.Valid {
 			doc.SeriesID = int(parentID.Int64)
-			doc.prepareTitles()
+			if len(aliases) != 0 {
+				if err := json.Unmarshal(aliases, &doc.Aliases); err != nil {
+					return nil, fmt.Errorf("decode aliases for series %d: %w", doc.SeriesID, err)
+				}
+			}
+			doc.prepareTitles(c.kind != "episodes")
 			c.doc = &doc
 		}
 		changes = append(changes, c)

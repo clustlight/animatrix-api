@@ -358,6 +358,16 @@ func TitleEnContainsFold(v string) predicate.Series {
 	return predicate.Series(sql.FieldContainsFold(FieldTitleEn, v))
 }
 
+// AliasesIsNil applies the IsNil predicate on the "aliases" field.
+func AliasesIsNil() predicate.Series {
+	return predicate.Series(sql.FieldIsNull(FieldAliases))
+}
+
+// AliasesNotNil applies the NotNil predicate on the "aliases" field.
+func AliasesNotNil() predicate.Series {
+	return predicate.Series(sql.FieldNotNull(FieldAliases))
+}
+
 // DescriptionEQ applies the EQ predicate on the "description" field.
 func DescriptionEQ(v string) predicate.Series {
 	return predicate.Series(sql.FieldEQ(FieldDescription, v))

@@ -3,6 +3,7 @@
 package ent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -24,6 +25,8 @@ type Series struct {
 	TitleYomi string `json:"title_yomi,omitempty"`
 	// TitleEn holds the value of the "title_en" field.
 	TitleEn string `json:"title_en,omitempty"`
+	// Aliases holds the value of the "aliases" field.
+	Aliases []string `json:"aliases,omitempty"`
 	// Description holds the value of the "description" field.
 	Description string `json:"description,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -55,6 +58,8 @@ func (*Series) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case series.FieldAliases:
+			values[i] = new([]byte)
 		case series.FieldID:
 			values[i] = new(sql.NullInt64)
 		case series.FieldSeriesID, series.FieldTitle, series.FieldTitleYomi, series.FieldTitleEn, series.FieldDescription:
@@ -103,6 +108,14 @@ func (s *Series) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field title_en", values[i])
 			} else if value.Valid {
 				s.TitleEn = value.String
+			}
+		case series.FieldAliases:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field aliases", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &s.Aliases); err != nil {
+					return fmt.Errorf("unmarshal field aliases: %w", err)
+				}
 			}
 		case series.FieldDescription:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -162,6 +175,9 @@ func (s *Series) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("title_en=")
 	builder.WriteString(s.TitleEn)
+	builder.WriteString(", ")
+	builder.WriteString("aliases=")
+	builder.WriteString(fmt.Sprintf("%v", s.Aliases))
 	builder.WriteString(", ")
 	builder.WriteString("description=")
 	builder.WriteString(s.Description)

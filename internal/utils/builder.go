@@ -67,6 +67,7 @@ func BuildSeriesResponse(series *ent.Series, withSeasons, withEpisodes bool) typ
 		Title:        series.Title,
 		TitleYomi:    series.TitleYomi,
 		TitleEn:      series.TitleEn,
+		Aliases:      series.Aliases,
 		Description:  series.Description,
 		ThumbnailURL: getImgproxyURL(origThumb, "h", 360),
 		PortraitURL:  getImgproxyURL(origPortrait, "w", 360),
@@ -105,18 +106,20 @@ func BuildSeasonResponse(season *ent.Season, withEpisodes bool) types.SeasonResp
 	thumbURL := JoinURL(baseURL, parsedSeriesID+"/thumbnail.png")
 	thumbURL = getImgproxyURL(thumbURL, "h", 360)
 	resp := types.SeasonResponse{
-		SeriesID:        seriesIDVal,
-		SeasonID:        season.SeasonID,
-		SeasonTitle:     season.SeasonTitle,
-		SeasonTitleYomi: season.SeasonTitleYomi,
-		SeasonNumber:    season.SeasonNumber,
-		ShoboiTID:       season.ShoboiTid,
-		Description:     season.Description,
-		FirstYear:       season.FirstYear,
-		FirstMonth:      season.FirstMonth,
-		FirstEndYear:    season.FirstEndYear,
-		FirstEndMonth:   season.FirstEndMonth,
-		ThumbnailURL:    thumbURL,
+		SeriesID:         seriesIDVal,
+		SeasonID:         season.SeasonID,
+		SeasonTitle:      season.SeasonTitle,
+		SeasonTitleYomi:  season.SeasonTitleYomi,
+		SeasonTitleEn:    season.SeasonTitleEn,
+		SeasonShortTitle: season.SeasonShortTitle,
+		SeasonNumber:     season.SeasonNumber,
+		ShoboiTID:        season.ShoboiTid,
+		Description:      season.Description,
+		FirstYear:        season.FirstYear,
+		FirstMonth:       season.FirstMonth,
+		FirstEndYear:     season.FirstEndYear,
+		FirstEndMonth:    season.FirstEndMonth,
+		ThumbnailURL:     thumbURL,
 	}
 
 	if withEpisodes && season.Edges.Episodes != nil {

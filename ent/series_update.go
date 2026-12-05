@@ -9,6 +9,7 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/clustlight/animatrix-api/ent/predicate"
 	"github.com/clustlight/animatrix-api/ent/season"
@@ -93,6 +94,24 @@ func (su *SeriesUpdate) SetNillableTitleEn(s *string) *SeriesUpdate {
 // ClearTitleEn clears the value of the "title_en" field.
 func (su *SeriesUpdate) ClearTitleEn() *SeriesUpdate {
 	su.mutation.ClearTitleEn()
+	return su
+}
+
+// SetAliases sets the "aliases" field.
+func (su *SeriesUpdate) SetAliases(s []string) *SeriesUpdate {
+	su.mutation.SetAliases(s)
+	return su
+}
+
+// AppendAliases appends s to the "aliases" field.
+func (su *SeriesUpdate) AppendAliases(s []string) *SeriesUpdate {
+	su.mutation.AppendAliases(s)
+	return su
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (su *SeriesUpdate) ClearAliases() *SeriesUpdate {
+	su.mutation.ClearAliases()
 	return su
 }
 
@@ -228,6 +247,17 @@ func (su *SeriesUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	}
 	if su.mutation.TitleEnCleared() {
 		_spec.ClearField(series.FieldTitleEn, field.TypeString)
+	}
+	if value, ok := su.mutation.Aliases(); ok {
+		_spec.SetField(series.FieldAliases, field.TypeJSON, value)
+	}
+	if value, ok := su.mutation.AppendedAliases(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, series.FieldAliases, value)
+		})
+	}
+	if su.mutation.AliasesCleared() {
+		_spec.ClearField(series.FieldAliases, field.TypeJSON)
 	}
 	if value, ok := su.mutation.Description(); ok {
 		_spec.SetField(series.FieldDescription, field.TypeString, value)
@@ -365,6 +395,24 @@ func (suo *SeriesUpdateOne) SetNillableTitleEn(s *string) *SeriesUpdateOne {
 // ClearTitleEn clears the value of the "title_en" field.
 func (suo *SeriesUpdateOne) ClearTitleEn() *SeriesUpdateOne {
 	suo.mutation.ClearTitleEn()
+	return suo
+}
+
+// SetAliases sets the "aliases" field.
+func (suo *SeriesUpdateOne) SetAliases(s []string) *SeriesUpdateOne {
+	suo.mutation.SetAliases(s)
+	return suo
+}
+
+// AppendAliases appends s to the "aliases" field.
+func (suo *SeriesUpdateOne) AppendAliases(s []string) *SeriesUpdateOne {
+	suo.mutation.AppendAliases(s)
+	return suo
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (suo *SeriesUpdateOne) ClearAliases() *SeriesUpdateOne {
+	suo.mutation.ClearAliases()
 	return suo
 }
 
@@ -530,6 +578,17 @@ func (suo *SeriesUpdateOne) sqlSave(ctx context.Context) (_node *Series, err err
 	}
 	if suo.mutation.TitleEnCleared() {
 		_spec.ClearField(series.FieldTitleEn, field.TypeString)
+	}
+	if value, ok := suo.mutation.Aliases(); ok {
+		_spec.SetField(series.FieldAliases, field.TypeJSON, value)
+	}
+	if value, ok := suo.mutation.AppendedAliases(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, series.FieldAliases, value)
+		})
+	}
+	if suo.mutation.AliasesCleared() {
+		_spec.ClearField(series.FieldAliases, field.TypeJSON)
 	}
 	if value, ok := suo.mutation.Description(); ok {
 		_spec.SetField(series.FieldDescription, field.TypeString, value)

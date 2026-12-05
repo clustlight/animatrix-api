@@ -139,6 +139,41 @@ func TestOpenSearchIntegration(t *testing.T) {
 	await("ａｒ ｌｉｂ", "library")
 	await("星の図書館", "library", "town")
 	await("猫", "library")
+	ok("PATCH", "/v1/season/season-one", `{"season_title_yomi":"ねこのぼうけん","season_title_en":"Feline Voyage","season_short_title":"にゃんぼう"}`)
+	seasonResponse := call("GET", "/v1/season/season-one", "")
+	var seasonMetadata types.SeasonResponse
+	if err := json.Unmarshal(seasonResponse.Body.Bytes(), &seasonMetadata); err != nil ||
+		seasonResponse.Code != http.StatusOK || seasonMetadata.SeasonTitleYomi != "ねこのぼうけん" ||
+		seasonMetadata.SeasonTitleEn != "Feline Voyage" || seasonMetadata.SeasonShortTitle != "にゃんぼう" {
+		t.Fatalf("season title metadata: HTTP %d %s (%v)", seasonResponse.Code, seasonResponse.Body.String(), err)
+	}
+	await("ねこのぼうけん", "library")
+	await("Feline Voyage", "library")
+	await("ニャンボウ", "library")
+	suggestions := call("GET", "/v1/search/suggestions?q="+url.QueryEscape("にゃんぼう"), "")
+	var matches []types.SeriesSuggestion
+	if err := json.Unmarshal(suggestions.Body.Bytes(), &matches); err != nil || suggestions.Code != http.StatusOK ||
+		len(matches) != 1 || matches[0].SeriesID != "library" || matches[0].MatchedTitle != "にゃんぼう" {
+		t.Fatalf("season short-title suggestions: HTTP %d %s (%v)", suggestions.Code, suggestions.Body.String(), err)
+	}
+	ok("PATCH", "/v1/series/library", `{"aliases":[" 紺図書 ","紺としょ","紺トショ",""]}`)
+	await("紺トショ", "library")
+	suggestions = call("GET", "/v1/search/suggestions?q="+url.QueryEscape("紺としょ"), "")
+	if err := json.Unmarshal(suggestions.Body.Bytes(), &matches); err != nil || suggestions.Code != http.StatusOK ||
+		len(matches) != 1 || matches[0].SeriesID != "library" || matches[0].MatchedTitle != "紺としょ" {
+		t.Fatalf("alias suggestions: HTTP %d %s (%v)", suggestions.Code, suggestions.Body.String(), err)
+	}
+	seriesResponse := call("GET", "/v1/series/library", "")
+	var savedSeries types.SeriesResponse
+	if err := json.Unmarshal(seriesResponse.Body.Bytes(), &savedSeries); err != nil || seriesResponse.Code != http.StatusOK ||
+		!slices.Equal(savedSeries.Aliases, []string{"紺図書", "紺としょ"}) {
+		t.Fatalf("saved aliases: HTTP %d %s (%v)", seriesResponse.Code, seriesResponse.Body.String(), err)
+	}
+	ok("PATCH", "/v1/series/library", `{"aliases":[]}`)
+	await("紺としょ")
+	ok("PATCH", "/v1/season/season-one", `{"season_short_title":""}`)
+	await("ニャンボウ")
+	await("Feline Voyage", "library")
 	ok("PATCH", "/v1/season/season-one", `{"series_id":"town"}`)
 	await("猫", "town")
 	await("灯台", "town")

@@ -51,6 +51,7 @@ Animatrix API is a RESTful server for managing ABM archives.
 
 ### Search
 - `GET    /v1/search?q={query}`       - Full-text search across series, seasons, and episodes
+- `GET    /v1/search/suggestions?q={query}` - Up to eight title suggestions with OpenSearch enabled
 
 ### Syoboi Calendar
 - `GET /v1/syoboi/titles?q={keyword}` searches up to 30 titles and returns `Titles` keyed by TID.
@@ -64,6 +65,8 @@ Run `docker compose up -d --build` in the API project. Compose builds the API an
 PostgreSQL remains the source of truth. On first use, the API installs database triggers and queues existing records for indexing. Search results populate as the backfill progresses. Subsequent changes are queued in the same transaction as each edit and normally appear within a few seconds. If OpenSearch is temporarily unavailable, the API retains queued changes and retries. Search returns HTTP 503 while OpenSearch is unavailable.
 
 The search endpoint returns up to 200 distinct series in relevance order using its existing JSON array. Matches in a season or episode yield the parent series. It searches titles, stored readings, English titles, and descriptions. Titles and readings also support substring matching.
+
+Series aliases can be written with `PATCH /v1/series/{series_id}` using `{"aliases":["short title","alternate title"]}`. An empty array clears them. Suggestions use titles, readings, English titles, and aliases. Existing OpenSearch indexes receive the suggestion fields and a backfill of series and seasons automatically.
 
 For a managed deployment, use OpenSearch 2.15 or later with `analysis-kuromoji` installed. Set `OPENSEARCH_URL`, with `OPENSEARCH_USERNAME` and `OPENSEARCH_PASSWORD` if required. The API's database role must be able to install the search queue and triggers. All API replicas sharing the same PostgreSQL database must use the same OpenSearch cluster and `OPENSEARCH_INDEX`.
 

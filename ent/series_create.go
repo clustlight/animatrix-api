@@ -60,6 +60,12 @@ func (sc *SeriesCreate) SetNillableTitleEn(s *string) *SeriesCreate {
 	return sc
 }
 
+// SetAliases sets the "aliases" field.
+func (sc *SeriesCreate) SetAliases(s []string) *SeriesCreate {
+	sc.mutation.SetAliases(s)
+	return sc
+}
+
 // SetDescription sets the "description" field.
 func (sc *SeriesCreate) SetDescription(s string) *SeriesCreate {
 	sc.mutation.SetDescription(s)
@@ -180,6 +186,10 @@ func (sc *SeriesCreate) createSpec() (*Series, *sqlgraph.CreateSpec) {
 	if value, ok := sc.mutation.TitleEn(); ok {
 		_spec.SetField(series.FieldTitleEn, field.TypeString, value)
 		_node.TitleEn = value
+	}
+	if value, ok := sc.mutation.Aliases(); ok {
+		_spec.SetField(series.FieldAliases, field.TypeJSON, value)
+		_node.Aliases = value
 	}
 	if value, ok := sc.mutation.Description(); ok {
 		_spec.SetField(series.FieldDescription, field.TypeString, value)

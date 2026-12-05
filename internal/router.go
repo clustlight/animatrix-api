@@ -49,6 +49,7 @@ func NewRouter(client *ent.Client, index *search.Index) *chi.Mux {
 		api.Post("/episode/bulk", handler.BulkCreateEpisodeHandler(client))
 
 		api.Get("/search", handler.SearchHandler(client, index))
+		api.Get("/search/suggestions", handler.SearchSuggestionsHandler(client, index))
 		api.Mount("/syoboi", handler.NewSyoboiRouter())
 	})
 	return r

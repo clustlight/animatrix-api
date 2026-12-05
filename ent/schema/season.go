@@ -17,6 +17,8 @@ func (Season) Fields() []ent.Field {
 		field.String("season_id").Unique().NotEmpty(),
 		field.String("season_title").NotEmpty(),
 		field.String("season_title_yomi").Optional(),
+		field.String("season_title_en").Optional(),
+		field.String("season_short_title").Optional(),
 		field.Int("season_number"),
 		field.Int("shoboi_tid").Optional(),
 		field.Text("description").Optional(),

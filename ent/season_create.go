@@ -47,6 +47,34 @@ func (sc *SeasonCreate) SetNillableSeasonTitleYomi(s *string) *SeasonCreate {
 	return sc
 }
 
+// SetSeasonTitleEn sets the "season_title_en" field.
+func (sc *SeasonCreate) SetSeasonTitleEn(s string) *SeasonCreate {
+	sc.mutation.SetSeasonTitleEn(s)
+	return sc
+}
+
+// SetNillableSeasonTitleEn sets the "season_title_en" field if the given value is not nil.
+func (sc *SeasonCreate) SetNillableSeasonTitleEn(s *string) *SeasonCreate {
+	if s != nil {
+		sc.SetSeasonTitleEn(*s)
+	}
+	return sc
+}
+
+// SetSeasonShortTitle sets the "season_short_title" field.
+func (sc *SeasonCreate) SetSeasonShortTitle(s string) *SeasonCreate {
+	sc.mutation.SetSeasonShortTitle(s)
+	return sc
+}
+
+// SetNillableSeasonShortTitle sets the "season_short_title" field if the given value is not nil.
+func (sc *SeasonCreate) SetNillableSeasonShortTitle(s *string) *SeasonCreate {
+	if s != nil {
+		sc.SetSeasonShortTitle(*s)
+	}
+	return sc
+}
+
 // SetSeasonNumber sets the "season_number" field.
 func (sc *SeasonCreate) SetSeasonNumber(i int) *SeasonCreate {
 	sc.mutation.SetSeasonNumber(i)
@@ -256,6 +284,14 @@ func (sc *SeasonCreate) createSpec() (*Season, *sqlgraph.CreateSpec) {
 	if value, ok := sc.mutation.SeasonTitleYomi(); ok {
 		_spec.SetField(season.FieldSeasonTitleYomi, field.TypeString, value)
 		_node.SeasonTitleYomi = value
+	}
+	if value, ok := sc.mutation.SeasonTitleEn(); ok {
+		_spec.SetField(season.FieldSeasonTitleEn, field.TypeString, value)
+		_node.SeasonTitleEn = value
+	}
+	if value, ok := sc.mutation.SeasonShortTitle(); ok {
+		_spec.SetField(season.FieldSeasonShortTitle, field.TypeString, value)
+		_node.SeasonShortTitle = value
 	}
 	if value, ok := sc.mutation.SeasonNumber(); ok {
 		_spec.SetField(season.FieldSeasonNumber, field.TypeInt, value)

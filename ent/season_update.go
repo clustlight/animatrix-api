@@ -77,6 +77,46 @@ func (su *SeasonUpdate) ClearSeasonTitleYomi() *SeasonUpdate {
 	return su
 }
 
+// SetSeasonTitleEn sets the "season_title_en" field.
+func (su *SeasonUpdate) SetSeasonTitleEn(s string) *SeasonUpdate {
+	su.mutation.SetSeasonTitleEn(s)
+	return su
+}
+
+// SetNillableSeasonTitleEn sets the "season_title_en" field if the given value is not nil.
+func (su *SeasonUpdate) SetNillableSeasonTitleEn(s *string) *SeasonUpdate {
+	if s != nil {
+		su.SetSeasonTitleEn(*s)
+	}
+	return su
+}
+
+// ClearSeasonTitleEn clears the value of the "season_title_en" field.
+func (su *SeasonUpdate) ClearSeasonTitleEn() *SeasonUpdate {
+	su.mutation.ClearSeasonTitleEn()
+	return su
+}
+
+// SetSeasonShortTitle sets the "season_short_title" field.
+func (su *SeasonUpdate) SetSeasonShortTitle(s string) *SeasonUpdate {
+	su.mutation.SetSeasonShortTitle(s)
+	return su
+}
+
+// SetNillableSeasonShortTitle sets the "season_short_title" field if the given value is not nil.
+func (su *SeasonUpdate) SetNillableSeasonShortTitle(s *string) *SeasonUpdate {
+	if s != nil {
+		su.SetSeasonShortTitle(*s)
+	}
+	return su
+}
+
+// ClearSeasonShortTitle clears the value of the "season_short_title" field.
+func (su *SeasonUpdate) ClearSeasonShortTitle() *SeasonUpdate {
+	su.mutation.ClearSeasonShortTitle()
+	return su
+}
+
 // SetSeasonNumber sets the "season_number" field.
 func (su *SeasonUpdate) SetSeasonNumber(i int) *SeasonUpdate {
 	su.mutation.ResetSeasonNumber()
@@ -380,6 +420,18 @@ func (su *SeasonUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	if su.mutation.SeasonTitleYomiCleared() {
 		_spec.ClearField(season.FieldSeasonTitleYomi, field.TypeString)
 	}
+	if value, ok := su.mutation.SeasonTitleEn(); ok {
+		_spec.SetField(season.FieldSeasonTitleEn, field.TypeString, value)
+	}
+	if su.mutation.SeasonTitleEnCleared() {
+		_spec.ClearField(season.FieldSeasonTitleEn, field.TypeString)
+	}
+	if value, ok := su.mutation.SeasonShortTitle(); ok {
+		_spec.SetField(season.FieldSeasonShortTitle, field.TypeString, value)
+	}
+	if su.mutation.SeasonShortTitleCleared() {
+		_spec.ClearField(season.FieldSeasonShortTitle, field.TypeString)
+	}
 	if value, ok := su.mutation.SeasonNumber(); ok {
 		_spec.SetField(season.FieldSeasonNumber, field.TypeInt, value)
 	}
@@ -576,6 +628,46 @@ func (suo *SeasonUpdateOne) SetNillableSeasonTitleYomi(s *string) *SeasonUpdateO
 // ClearSeasonTitleYomi clears the value of the "season_title_yomi" field.
 func (suo *SeasonUpdateOne) ClearSeasonTitleYomi() *SeasonUpdateOne {
 	suo.mutation.ClearSeasonTitleYomi()
+	return suo
+}
+
+// SetSeasonTitleEn sets the "season_title_en" field.
+func (suo *SeasonUpdateOne) SetSeasonTitleEn(s string) *SeasonUpdateOne {
+	suo.mutation.SetSeasonTitleEn(s)
+	return suo
+}
+
+// SetNillableSeasonTitleEn sets the "season_title_en" field if the given value is not nil.
+func (suo *SeasonUpdateOne) SetNillableSeasonTitleEn(s *string) *SeasonUpdateOne {
+	if s != nil {
+		suo.SetSeasonTitleEn(*s)
+	}
+	return suo
+}
+
+// ClearSeasonTitleEn clears the value of the "season_title_en" field.
+func (suo *SeasonUpdateOne) ClearSeasonTitleEn() *SeasonUpdateOne {
+	suo.mutation.ClearSeasonTitleEn()
+	return suo
+}
+
+// SetSeasonShortTitle sets the "season_short_title" field.
+func (suo *SeasonUpdateOne) SetSeasonShortTitle(s string) *SeasonUpdateOne {
+	suo.mutation.SetSeasonShortTitle(s)
+	return suo
+}
+
+// SetNillableSeasonShortTitle sets the "season_short_title" field if the given value is not nil.
+func (suo *SeasonUpdateOne) SetNillableSeasonShortTitle(s *string) *SeasonUpdateOne {
+	if s != nil {
+		suo.SetSeasonShortTitle(*s)
+	}
+	return suo
+}
+
+// ClearSeasonShortTitle clears the value of the "season_short_title" field.
+func (suo *SeasonUpdateOne) ClearSeasonShortTitle() *SeasonUpdateOne {
+	suo.mutation.ClearSeasonShortTitle()
 	return suo
 }
 
@@ -911,6 +1003,18 @@ func (suo *SeasonUpdateOne) sqlSave(ctx context.Context) (_node *Season, err err
 	}
 	if suo.mutation.SeasonTitleYomiCleared() {
 		_spec.ClearField(season.FieldSeasonTitleYomi, field.TypeString)
+	}
+	if value, ok := suo.mutation.SeasonTitleEn(); ok {
+		_spec.SetField(season.FieldSeasonTitleEn, field.TypeString, value)
+	}
+	if suo.mutation.SeasonTitleEnCleared() {
+		_spec.ClearField(season.FieldSeasonTitleEn, field.TypeString)
+	}
+	if value, ok := suo.mutation.SeasonShortTitle(); ok {
+		_spec.SetField(season.FieldSeasonShortTitle, field.TypeString, value)
+	}
+	if suo.mutation.SeasonShortTitleCleared() {
+		_spec.ClearField(season.FieldSeasonShortTitle, field.TypeString)
 	}
 	if value, ok := suo.mutation.SeasonNumber(); ok {
 		_spec.SetField(season.FieldSeasonNumber, field.TypeInt, value)

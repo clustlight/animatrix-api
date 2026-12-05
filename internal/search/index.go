@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -69,23 +70,29 @@ const indexMapping = `{
 			"english_title": {"type": "text", "analyzer": "kuromoji"},
 			"description": {"type": "text", "analyzer": "kuromoji"},
 			"title_substring": {"type": "wildcard"},
-			"exact_title": {"type": "keyword"}
+			"exact_title": {"type": "keyword"},
+			"suggestion_title": {"type": "keyword"},
+			"suggestion_labels": {"type": "keyword", "index": false, "doc_values": false}
 		}
 	}
 }`
 
 type document struct {
-	SeriesID       int      `json:"series_id"`
-	Title          string   `json:"title"`
-	Reading        string   `json:"reading"`
-	EnglishTitle   string   `json:"english_title"`
-	Description    string   `json:"description"`
-	TitleSubstring []string `json:"title_substring"`
-	ExactTitle     []string `json:"exact_title"`
+	SeriesID         int      `json:"series_id"`
+	Title            string   `json:"title"`
+	Reading          string   `json:"reading"`
+	EnglishTitle     string   `json:"english_title"`
+	ShortTitle       string   `json:"-"`
+	Aliases          []string `json:"-"`
+	Description      string   `json:"description"`
+	TitleSubstring   []string `json:"title_substring"`
+	ExactTitle       []string `json:"exact_title"`
+	SuggestionTitle  string   `json:"suggestion_title,omitempty"`
+	SuggestionLabels []string `json:"suggestion_labels,omitempty"`
 }
 
-// Normalize the stored titles and their queries the same way for substring matching.
-func normalizeTitle(text string) string {
+// NormalizeTitle gives stored titles and queries the same search form.
+func NormalizeTitle(text string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
@@ -100,10 +107,16 @@ func normalizeTitle(text string) string {
 	}, norm.NFKC.String(text))
 }
 
-func (doc *document) prepareTitles() {
-	for _, title := range []string{doc.Title, doc.Reading, doc.EnglishTitle} {
-		if normalized := normalizeTitle(title); normalized != "" {
+func (doc *document) prepareTitles(suggestible bool) {
+	if suggestible {
+		doc.SuggestionTitle = NormalizeTitle(doc.Title)
+	}
+	for _, title := range append([]string{doc.Title, doc.Reading, doc.EnglishTitle, doc.ShortTitle}, doc.Aliases...) {
+		if normalized := NormalizeTitle(title); normalized != "" {
 			doc.TitleSubstring = append(doc.TitleSubstring, normalized)
+			if suggestible {
+				doc.SuggestionLabels = append(doc.SuggestionLabels, title)
+			}
 		}
 	}
 	doc.ExactTitle = doc.TitleSubstring
@@ -117,7 +130,7 @@ func (idx *Index) SeriesIDs(ctx context.Context, query string) ([]int, error) {
 			"operator": "and",
 		},
 	}}
-	if normalized := normalizeTitle(query); normalized != "" {
+	if normalized := NormalizeTitle(query); normalized != "" {
 		escaped := strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?").Replace(normalized)
 		matches = append(matches, map[string]any{
 			"constant_score": map[string]any{
@@ -131,7 +144,7 @@ func (idx *Index) SeriesIDs(ctx context.Context, query string) ([]int, error) {
 			},
 		})
 	}
-	body, err := json.Marshal(map[string]any{
+	hits, err := idx.find(ctx, map[string]any{
 		"size":             MaxResults,
 		"track_total_hits": false,
 		"_source":          []string{"series_id"},
@@ -142,14 +155,86 @@ func (idx *Index) SeriesIDs(ctx context.Context, query string) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]int, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.Source.SeriesID)
+	}
+	return ids, nil
+}
+
+type SuggestionHit struct {
+	SeriesID     int
+	MatchedTitle string
+}
+
+func (idx *Index) Suggestions(ctx context.Context, query string) ([]SuggestionHit, error) {
+	key := NormalizeTitle(query)
+	if utf8.RuneCountInString(key) < 2 {
+		return nil, nil
+	}
+	rank := func(operator, field string, boost int) map[string]any {
+		return map[string]any{"constant_score": map[string]any{
+			"filter": map[string]any{operator: map[string]string{field: key}},
+			"boost":  boost,
+		}}
+	}
+	hits, err := idx.find(ctx, map[string]any{
+		"size":             8,
+		"track_total_hits": false,
+		"_source":          []string{"series_id", "suggestion_labels"},
+		"collapse":         map[string]string{"field": "series_id"},
+		"sort":             []any{map[string]string{"_score": "desc"}, map[string]string{"series_id": "asc"}},
+		"query": map[string]any{"bool": map[string]any{
+			"filter": map[string]any{"exists": map[string]string{"field": "suggestion_title"}},
+			"must": map[string]any{"dis_max": map[string]any{"queries": []any{
+				rank("term", "suggestion_title", 4), rank("term", "exact_title", 3),
+				rank("prefix", "suggestion_title", 2), rank("prefix", "exact_title", 1),
+			}}},
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	results := make([]SuggestionHit, 0, len(hits))
+	for _, hit := range hits {
+		results = append(results, SuggestionHit{
+			SeriesID:     hit.Source.SeriesID,
+			MatchedTitle: matchedTitle(key, hit.Source.SuggestionLabels),
+		})
+	}
+	return results, nil
+}
+
+func matchedTitle(key string, labels []string) string {
+	var prefix string
+	for _, label := range labels {
+		normalized := NormalizeTitle(label)
+		if normalized == key {
+			return label
+		}
+		if prefix == "" && strings.HasPrefix(normalized, key) {
+			prefix = label
+		}
+	}
+	return prefix
+}
+
+type searchHit struct {
+	Source struct {
+		SeriesID         int      `json:"series_id"`
+		SuggestionLabels []string `json:"suggestion_labels"`
+	} `json:"_source"`
+}
+
+func (idx *Index) find(ctx context.Context, query map[string]any) ([]searchHit, error) {
+	body, err := json.Marshal(query)
+	if err != nil {
+		return nil, err
+	}
 	var result struct {
 		TimedOut bool `json:"timed_out"`
 		Hits     struct {
-			Hits []struct {
-				Source struct {
-					SeriesID int `json:"series_id"`
-				} `json:"_source"`
-			} `json:"hits"`
+			Hits []searchHit `json:"hits"`
 		} `json:"hits"`
 	}
 	response, err := idx.request(ctx, http.MethodPost, "/"+idx.name+"/_search?allow_partial_search_results=false", "application/json", bytes.NewReader(body))
@@ -166,11 +251,7 @@ func (idx *Index) SeriesIDs(ctx context.Context, query string) ([]int, error) {
 	if result.TimedOut {
 		return nil, fmt.Errorf("OpenSearch query timed out")
 	}
-	ids := make([]int, 0, len(result.Hits.Hits))
-	for _, hit := range result.Hits.Hits {
-		ids = append(ids, hit.Source.SeriesID)
-	}
-	return ids, nil
+	return result.Hits.Hits, nil
 }
 
 func (idx *Index) request(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Response, error) {

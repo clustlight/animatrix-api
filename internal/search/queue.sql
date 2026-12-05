@@ -38,11 +38,11 @@ END;
 $$;
 
 CREATE OR REPLACE TRIGGER animatrix_search_series
-AFTER INSERT OR DELETE OR UPDATE OF title, title_yomi, title_en, description ON series
+AFTER INSERT OR DELETE OR UPDATE OF title, title_yomi, title_en, aliases, description ON series
 FOR EACH ROW EXECUTE FUNCTION animatrix_enqueue_search_change();
 
 CREATE OR REPLACE TRIGGER animatrix_search_seasons
-AFTER INSERT OR DELETE OR UPDATE OF season_title, season_title_yomi, description, series_seasons ON seasons
+AFTER INSERT OR DELETE OR UPDATE OF season_title, season_title_yomi, season_title_en, season_short_title, description, series_seasons ON seasons
 FOR EACH ROW EXECUTE FUNCTION animatrix_enqueue_search_change();
 
 CREATE OR REPLACE TRIGGER animatrix_search_episodes

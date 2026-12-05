@@ -3,10 +3,12 @@ package controller
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/clustlight/animatrix-api/ent"
 	"github.com/clustlight/animatrix-api/ent/episode"
 	"github.com/clustlight/animatrix-api/ent/series"
+	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/clustlight/animatrix-api/internal/types"
 	"github.com/clustlight/animatrix-api/internal/utils"
 )
@@ -57,13 +59,16 @@ func GetSeries(ctx context.Context, client *ent.Client, seriesID string) (*types
 }
 
 func CreateSeries(ctx context.Context, client *ent.Client, req *types.CreateSeriesRequest) (*types.SeriesResponse, error) {
-	newSeries, err := client.Series.Create().
+	create := client.Series.Create().
 		SetSeriesID(req.SeriesID).
 		SetTitle(req.Title).
 		SetTitleYomi(req.TitleYomi).
 		SetTitleEn(req.TitleEn).
-		SetDescription(req.Description).
-		Save(ctx)
+		SetDescription(req.Description)
+	if aliases := cleanAliases(req.Aliases); len(aliases) != 0 {
+		create.SetAliases(aliases)
+	}
+	newSeries, err := create.Save(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +96,13 @@ func UpdateSeries(ctx context.Context, client *ent.Client, seriesID string, req 
 	if req.TitleEn != nil {
 		upd = upd.SetTitleEn(*req.TitleEn)
 	}
+	if req.Aliases != nil {
+		if aliases := cleanAliases(req.Aliases); len(aliases) != 0 {
+			upd.SetAliases(aliases)
+		} else {
+			upd.ClearAliases()
+		}
+	}
 	if req.Description != nil {
 		upd = upd.SetDescription(*req.Description)
 	}
@@ -112,6 +124,9 @@ func BulkCreateSeries(ctx context.Context, client *ent.Client, seriesList []type
 			SetTitleYomi(req.TitleYomi).
 			SetTitleEn(req.TitleEn).
 			SetDescription(req.Description)
+		if aliases := cleanAliases(req.Aliases); len(aliases) != 0 {
+			sc.SetAliases(aliases)
+		}
 		bulk = append(bulk, sc)
 	}
 	created, err := client.Series.CreateBulk(bulk...).Save(ctx)
@@ -137,6 +152,24 @@ func BulkCreateSeries(ctx context.Context, client *ent.Client, seriesList []type
 		resps = append(resps, utils.BuildSeriesResponse(s, false, false))
 	}
 	return resps, nil
+}
+
+func cleanAliases(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	var aliases []string
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		key := search.NormalizeTitle(value)
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		aliases = append(aliases, value)
+	}
+	return aliases
 }
 
 func GetRecentlyUpdatedSeries(ctx context.Context, client *ent.Client) ([]types.SeriesResponse, error) {

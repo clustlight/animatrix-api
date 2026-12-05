@@ -1184,6 +1184,8 @@ type SeasonMutation struct {
 	season_id          *string
 	season_title       *string
 	season_title_yomi  *string
+	season_title_en    *string
+	season_short_title *string
 	season_number      *int
 	addseason_number   *int
 	shoboi_tid         *int
@@ -1425,6 +1427,104 @@ func (m *SeasonMutation) SeasonTitleYomiCleared() bool {
 func (m *SeasonMutation) ResetSeasonTitleYomi() {
 	m.season_title_yomi = nil
 	delete(m.clearedFields, season.FieldSeasonTitleYomi)
+}
+
+// SetSeasonTitleEn sets the "season_title_en" field.
+func (m *SeasonMutation) SetSeasonTitleEn(s string) {
+	m.season_title_en = &s
+}
+
+// SeasonTitleEn returns the value of the "season_title_en" field in the mutation.
+func (m *SeasonMutation) SeasonTitleEn() (r string, exists bool) {
+	v := m.season_title_en
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSeasonTitleEn returns the old "season_title_en" field's value of the Season entity.
+// If the Season object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SeasonMutation) OldSeasonTitleEn(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSeasonTitleEn is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSeasonTitleEn requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSeasonTitleEn: %w", err)
+	}
+	return oldValue.SeasonTitleEn, nil
+}
+
+// ClearSeasonTitleEn clears the value of the "season_title_en" field.
+func (m *SeasonMutation) ClearSeasonTitleEn() {
+	m.season_title_en = nil
+	m.clearedFields[season.FieldSeasonTitleEn] = struct{}{}
+}
+
+// SeasonTitleEnCleared returns if the "season_title_en" field was cleared in this mutation.
+func (m *SeasonMutation) SeasonTitleEnCleared() bool {
+	_, ok := m.clearedFields[season.FieldSeasonTitleEn]
+	return ok
+}
+
+// ResetSeasonTitleEn resets all changes to the "season_title_en" field.
+func (m *SeasonMutation) ResetSeasonTitleEn() {
+	m.season_title_en = nil
+	delete(m.clearedFields, season.FieldSeasonTitleEn)
+}
+
+// SetSeasonShortTitle sets the "season_short_title" field.
+func (m *SeasonMutation) SetSeasonShortTitle(s string) {
+	m.season_short_title = &s
+}
+
+// SeasonShortTitle returns the value of the "season_short_title" field in the mutation.
+func (m *SeasonMutation) SeasonShortTitle() (r string, exists bool) {
+	v := m.season_short_title
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSeasonShortTitle returns the old "season_short_title" field's value of the Season entity.
+// If the Season object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SeasonMutation) OldSeasonShortTitle(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSeasonShortTitle is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSeasonShortTitle requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSeasonShortTitle: %w", err)
+	}
+	return oldValue.SeasonShortTitle, nil
+}
+
+// ClearSeasonShortTitle clears the value of the "season_short_title" field.
+func (m *SeasonMutation) ClearSeasonShortTitle() {
+	m.season_short_title = nil
+	m.clearedFields[season.FieldSeasonShortTitle] = struct{}{}
+}
+
+// SeasonShortTitleCleared returns if the "season_short_title" field was cleared in this mutation.
+func (m *SeasonMutation) SeasonShortTitleCleared() bool {
+	_, ok := m.clearedFields[season.FieldSeasonShortTitle]
+	return ok
+}
+
+// ResetSeasonShortTitle resets all changes to the "season_short_title" field.
+func (m *SeasonMutation) ResetSeasonShortTitle() {
+	m.season_short_title = nil
+	delete(m.clearedFields, season.FieldSeasonShortTitle)
 }
 
 // SetSeasonNumber sets the "season_number" field.
@@ -2009,7 +2109,7 @@ func (m *SeasonMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SeasonMutation) Fields() []string {
-	fields := make([]string, 0, 10)
+	fields := make([]string, 0, 12)
 	if m.season_id != nil {
 		fields = append(fields, season.FieldSeasonID)
 	}
@@ -2018,6 +2118,12 @@ func (m *SeasonMutation) Fields() []string {
 	}
 	if m.season_title_yomi != nil {
 		fields = append(fields, season.FieldSeasonTitleYomi)
+	}
+	if m.season_title_en != nil {
+		fields = append(fields, season.FieldSeasonTitleEn)
+	}
+	if m.season_short_title != nil {
+		fields = append(fields, season.FieldSeasonShortTitle)
 	}
 	if m.season_number != nil {
 		fields = append(fields, season.FieldSeasonNumber)
@@ -2054,6 +2160,10 @@ func (m *SeasonMutation) Field(name string) (ent.Value, bool) {
 		return m.SeasonTitle()
 	case season.FieldSeasonTitleYomi:
 		return m.SeasonTitleYomi()
+	case season.FieldSeasonTitleEn:
+		return m.SeasonTitleEn()
+	case season.FieldSeasonShortTitle:
+		return m.SeasonShortTitle()
 	case season.FieldSeasonNumber:
 		return m.SeasonNumber()
 	case season.FieldShoboiTid:
@@ -2083,6 +2193,10 @@ func (m *SeasonMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldSeasonTitle(ctx)
 	case season.FieldSeasonTitleYomi:
 		return m.OldSeasonTitleYomi(ctx)
+	case season.FieldSeasonTitleEn:
+		return m.OldSeasonTitleEn(ctx)
+	case season.FieldSeasonShortTitle:
+		return m.OldSeasonShortTitle(ctx)
 	case season.FieldSeasonNumber:
 		return m.OldSeasonNumber(ctx)
 	case season.FieldShoboiTid:
@@ -2126,6 +2240,20 @@ func (m *SeasonMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSeasonTitleYomi(v)
+		return nil
+	case season.FieldSeasonTitleEn:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSeasonTitleEn(v)
+		return nil
+	case season.FieldSeasonShortTitle:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSeasonShortTitle(v)
 		return nil
 	case season.FieldSeasonNumber:
 		v, ok := value.(int)
@@ -2284,6 +2412,12 @@ func (m *SeasonMutation) ClearedFields() []string {
 	if m.FieldCleared(season.FieldSeasonTitleYomi) {
 		fields = append(fields, season.FieldSeasonTitleYomi)
 	}
+	if m.FieldCleared(season.FieldSeasonTitleEn) {
+		fields = append(fields, season.FieldSeasonTitleEn)
+	}
+	if m.FieldCleared(season.FieldSeasonShortTitle) {
+		fields = append(fields, season.FieldSeasonShortTitle)
+	}
 	if m.FieldCleared(season.FieldShoboiTid) {
 		fields = append(fields, season.FieldShoboiTid)
 	}
@@ -2319,6 +2453,12 @@ func (m *SeasonMutation) ClearField(name string) error {
 	case season.FieldSeasonTitleYomi:
 		m.ClearSeasonTitleYomi()
 		return nil
+	case season.FieldSeasonTitleEn:
+		m.ClearSeasonTitleEn()
+		return nil
+	case season.FieldSeasonShortTitle:
+		m.ClearSeasonShortTitle()
+		return nil
 	case season.FieldShoboiTid:
 		m.ClearShoboiTid()
 		return nil
@@ -2353,6 +2493,12 @@ func (m *SeasonMutation) ResetField(name string) error {
 		return nil
 	case season.FieldSeasonTitleYomi:
 		m.ResetSeasonTitleYomi()
+		return nil
+	case season.FieldSeasonTitleEn:
+		m.ResetSeasonTitleEn()
+		return nil
+	case season.FieldSeasonShortTitle:
+		m.ResetSeasonShortTitle()
 		return nil
 	case season.FieldSeasonNumber:
 		m.ResetSeasonNumber()
@@ -2491,6 +2637,8 @@ type SeriesMutation struct {
 	title          *string
 	title_yomi     *string
 	title_en       *string
+	aliases        *[]string
+	appendaliases  []string
 	description    *string
 	clearedFields  map[string]struct{}
 	seasons        map[int]struct{}
@@ -2769,6 +2917,71 @@ func (m *SeriesMutation) ResetTitleEn() {
 	delete(m.clearedFields, series.FieldTitleEn)
 }
 
+// SetAliases sets the "aliases" field.
+func (m *SeriesMutation) SetAliases(s []string) {
+	m.aliases = &s
+	m.appendaliases = nil
+}
+
+// Aliases returns the value of the "aliases" field in the mutation.
+func (m *SeriesMutation) Aliases() (r []string, exists bool) {
+	v := m.aliases
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAliases returns the old "aliases" field's value of the Series entity.
+// If the Series object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SeriesMutation) OldAliases(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAliases is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAliases requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAliases: %w", err)
+	}
+	return oldValue.Aliases, nil
+}
+
+// AppendAliases adds s to the "aliases" field.
+func (m *SeriesMutation) AppendAliases(s []string) {
+	m.appendaliases = append(m.appendaliases, s...)
+}
+
+// AppendedAliases returns the list of values that were appended to the "aliases" field in this mutation.
+func (m *SeriesMutation) AppendedAliases() ([]string, bool) {
+	if len(m.appendaliases) == 0 {
+		return nil, false
+	}
+	return m.appendaliases, true
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (m *SeriesMutation) ClearAliases() {
+	m.aliases = nil
+	m.appendaliases = nil
+	m.clearedFields[series.FieldAliases] = struct{}{}
+}
+
+// AliasesCleared returns if the "aliases" field was cleared in this mutation.
+func (m *SeriesMutation) AliasesCleared() bool {
+	_, ok := m.clearedFields[series.FieldAliases]
+	return ok
+}
+
+// ResetAliases resets all changes to the "aliases" field.
+func (m *SeriesMutation) ResetAliases() {
+	m.aliases = nil
+	m.appendaliases = nil
+	delete(m.clearedFields, series.FieldAliases)
+}
+
 // SetDescription sets the "description" field.
 func (m *SeriesMutation) SetDescription(s string) {
 	m.description = &s
@@ -2906,7 +3119,7 @@ func (m *SeriesMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SeriesMutation) Fields() []string {
-	fields := make([]string, 0, 5)
+	fields := make([]string, 0, 6)
 	if m.series_id != nil {
 		fields = append(fields, series.FieldSeriesID)
 	}
@@ -2918,6 +3131,9 @@ func (m *SeriesMutation) Fields() []string {
 	}
 	if m.title_en != nil {
 		fields = append(fields, series.FieldTitleEn)
+	}
+	if m.aliases != nil {
+		fields = append(fields, series.FieldAliases)
 	}
 	if m.description != nil {
 		fields = append(fields, series.FieldDescription)
@@ -2938,6 +3154,8 @@ func (m *SeriesMutation) Field(name string) (ent.Value, bool) {
 		return m.TitleYomi()
 	case series.FieldTitleEn:
 		return m.TitleEn()
+	case series.FieldAliases:
+		return m.Aliases()
 	case series.FieldDescription:
 		return m.Description()
 	}
@@ -2957,6 +3175,8 @@ func (m *SeriesMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldTitleYomi(ctx)
 	case series.FieldTitleEn:
 		return m.OldTitleEn(ctx)
+	case series.FieldAliases:
+		return m.OldAliases(ctx)
 	case series.FieldDescription:
 		return m.OldDescription(ctx)
 	}
@@ -2995,6 +3215,13 @@ func (m *SeriesMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetTitleEn(v)
+		return nil
+	case series.FieldAliases:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAliases(v)
 		return nil
 	case series.FieldDescription:
 		v, ok := value.(string)
@@ -3039,6 +3266,9 @@ func (m *SeriesMutation) ClearedFields() []string {
 	if m.FieldCleared(series.FieldTitleEn) {
 		fields = append(fields, series.FieldTitleEn)
 	}
+	if m.FieldCleared(series.FieldAliases) {
+		fields = append(fields, series.FieldAliases)
+	}
 	if m.FieldCleared(series.FieldDescription) {
 		fields = append(fields, series.FieldDescription)
 	}
@@ -3062,6 +3292,9 @@ func (m *SeriesMutation) ClearField(name string) error {
 	case series.FieldTitleEn:
 		m.ClearTitleEn()
 		return nil
+	case series.FieldAliases:
+		m.ClearAliases()
+		return nil
 	case series.FieldDescription:
 		m.ClearDescription()
 		return nil
@@ -3084,6 +3317,9 @@ func (m *SeriesMutation) ResetField(name string) error {
 		return nil
 	case series.FieldTitleEn:
 		m.ResetTitleEn()
+		return nil
+	case series.FieldAliases:
+		m.ResetAliases()
 		return nil
 	case series.FieldDescription:
 		m.ResetDescription()

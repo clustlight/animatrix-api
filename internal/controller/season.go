@@ -64,6 +64,8 @@ func CreateSeason(ctx context.Context, client *ent.Client, req *types.CreateSeas
 	if req.SeasonTitleYomi != nil {
 		newSeason = newSeason.SetSeasonTitleYomi(*req.SeasonTitleYomi)
 	}
+	newSeason.SetNillableSeasonTitleEn(req.SeasonTitleEn).
+		SetNillableSeasonShortTitle(req.SeasonShortTitle)
 	if req.ShoboiTID != nil {
 		newSeason = newSeason.SetShoboiTid(*req.ShoboiTID)
 	}
@@ -109,6 +111,8 @@ func UpdateSeason(ctx context.Context, client *ent.Client, seasonID string, req 
 	if req.SeasonTitleYomi != nil {
 		update.SetSeasonTitleYomi(*req.SeasonTitleYomi)
 	}
+	update.SetNillableSeasonTitleEn(req.SeasonTitleEn).
+		SetNillableSeasonShortTitle(req.SeasonShortTitle)
 	if req.SeasonNumber != nil {
 		update.SetSeasonNumber(*req.SeasonNumber)
 	}
@@ -170,6 +174,8 @@ func BulkCreateSeason(ctx context.Context, client *ent.Client, seasonList []type
 		if req.SeasonTitleYomi != nil {
 			sc = sc.SetSeasonTitleYomi(*req.SeasonTitleYomi)
 		}
+		sc.SetNillableSeasonTitleEn(req.SeasonTitleEn).
+			SetNillableSeasonShortTitle(req.SeasonShortTitle)
 		if req.ShoboiTID != nil {
 			sc = sc.SetShoboiTid(*req.ShoboiTID)
 		}
