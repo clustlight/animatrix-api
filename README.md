@@ -52,6 +52,11 @@ Animatrix API is a RESTful server for managing ABM archives.
 ### Search
 - `GET    /v1/search?q={query}`       - Full-text search across series, seasons, and episodes
 
+### Syoboi Calendar
+- `GET /v1/syoboi/titles?q={keyword}` searches up to 30 titles and returns `Titles` keyed by TID.
+- `GET /v1/syoboi/titles/{tid}` returns `Titles` with the requested title's metadata and comment.
+- `GET /v1/syoboi/titles/{tid}/programs?count={episode_number}` returns `Programs` keyed by PID and `SubTitles` keyed by TID and episode number.
+
 ## Full-text search
 
 Run `docker compose up -d --build` in the API project. Compose builds the API and pulls the official OpenSearch image. An initialization service downloads Kuromoji into a version-specific volume before OpenSearch starts. This download requires internet access the first time each OpenSearch version is used. OpenSearch has a 2 GiB container memory limit by default and is reachable by the API over a private network. On Linux, set `vm.max_map_count` to at least `262144` on the Docker host. Persist the `opensearch-data` volume across deployments.
