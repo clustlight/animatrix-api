@@ -59,6 +59,7 @@ Animatrix API is a RESTful server for managing ABM archives.
 
 ### Catalog
 - `GET /v1/catalog` lists each matching series with one of its matching seasons. Use `view=season` to list all matching seasons individually. It accepts `q`, `year`, `quarter`, `format`, `source`, repeated `genre` and `tag` IDs, `person`, `role`, `sort=title_desc` and `offset`. Use the response's `next_offset` for the next page.
+- Use `tid=missing` to restrict results to seasons without a positive Syoboi TID. It can be combined with the other catalog filters.
 - Genre selections match any selected genre. Tag selections require every selected tag. All structured criteria must match the same season. A person and role must match the same credit.
 - `GET /v1/catalog/facets` lists genres, tags and credit roles.
 - `GET /v1/catalog/people?q={name}` searches credited people by name, reading or aliases. `GET /v1/catalog/staff?q={name}` limits the same search to people with staff credits. `GET /v1/catalog/studios?q={name}` searches credited studios.
@@ -83,7 +84,7 @@ The status endpoint returns HTTP 200 for `disabled`, `building`, `syncing`, `rea
 
 The search endpoint returns up to 200 distinct series in relevance order using its existing JSON array. Matches in a season or episode yield the parent series. It searches titles, stored readings, English titles, and descriptions. Titles and readings also support substring matching.
 
-Series aliases can be written with `PATCH /v1/series/{series_id}` using `{"aliases":["short title","alternate title"]}`. An empty array clears them. Suggestions use titles, readings, English titles, and aliases. Existing OpenSearch indexes receive the suggestion fields and a backfill of series and seasons automatically.
+Series aliases can be written with `PATCH /v1/series/{series_id}` using `{"aliases":["short title","alternate title"]}`. An empty array clears them. Suggestions use titles, readings, English titles, short titles, and aliases. They include substring matches and rank exact and prefix matches first. Existing OpenSearch indexes receive the suggestion fields and a backfill of series and seasons automatically.
 
 For a managed deployment, use OpenSearch 2.15 or later with `analysis-kuromoji` installed. Set `OPENSEARCH_URL`, with `OPENSEARCH_USERNAME` and `OPENSEARCH_PASSWORD` if required. The API's database role must be able to install the search queue and triggers. All API replicas sharing the same PostgreSQL database must use the same OpenSearch cluster and `OPENSEARCH_INDEX`.
 

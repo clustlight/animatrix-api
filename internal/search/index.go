@@ -20,6 +20,7 @@ import (
 const MaxResults = 200
 
 var validIndexName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,199}$`)
+var wildcardEscaper = strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?")
 
 type Index struct {
 	url      string
@@ -133,6 +134,10 @@ func (idx *Index) RestrictedSeriesIDs(ctx context.Context, query string, eligibl
 	return idx.seriesIDs(ctx, query, eligible)
 }
 
+func titleSubstringPattern(key string) string {
+	return "*" + wildcardEscaper.Replace(key) + "*"
+}
+
 func (idx *Index) seriesIDs(ctx context.Context, query string, eligible []int64) ([]int, error) {
 	matches := []any{map[string]any{
 		"multi_match": map[string]any{
@@ -142,10 +147,9 @@ func (idx *Index) seriesIDs(ctx context.Context, query string, eligible []int64)
 		},
 	}}
 	if normalized := NormalizeTitle(query); normalized != "" {
-		escaped := strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?").Replace(normalized)
 		matches = append(matches, map[string]any{
 			"constant_score": map[string]any{
-				"filter": map[string]any{"wildcard": map[string]any{"title_substring": "*" + escaped + "*"}},
+				"filter": map[string]any{"wildcard": map[string]any{"title_substring": titleSubstringPattern(normalized)}},
 				"boost":  4,
 			},
 		}, map[string]any{
@@ -187,9 +191,9 @@ func (idx *Index) Suggestions(ctx context.Context, query string) ([]SuggestionHi
 	if utf8.RuneCountInString(key) < 2 {
 		return nil, nil
 	}
-	rank := func(operator, field string, boost int) map[string]any {
+	rank := func(operator, field, value string, boost float64) map[string]any {
 		return map[string]any{"constant_score": map[string]any{
-			"filter": map[string]any{operator: map[string]string{field: key}},
+			"filter": map[string]any{operator: map[string]string{field: value}},
 			"boost":  boost,
 		}}
 	}
@@ -202,8 +206,9 @@ func (idx *Index) Suggestions(ctx context.Context, query string) ([]SuggestionHi
 		"query": map[string]any{"bool": map[string]any{
 			"filter": map[string]any{"exists": map[string]string{"field": "suggestion_title"}},
 			"must": map[string]any{"dis_max": map[string]any{"queries": []any{
-				rank("term", "suggestion_title", 4), rank("term", "exact_title", 3),
-				rank("prefix", "suggestion_title", 2), rank("prefix", "exact_title", 1),
+				rank("term", "suggestion_title", key, 4), rank("term", "exact_title", key, 3),
+				rank("prefix", "suggestion_title", key, 2), rank("prefix", "exact_title", key, 1),
+				rank("wildcard", "title_substring", titleSubstringPattern(key), 0.5),
 			}}},
 		}},
 	})
@@ -221,7 +226,7 @@ func (idx *Index) Suggestions(ctx context.Context, query string) ([]SuggestionHi
 }
 
 func matchedTitle(key string, labels []string) string {
-	var prefix string
+	var prefix, partial string
 	for _, label := range labels {
 		normalized := NormalizeTitle(label)
 		if normalized == key {
@@ -230,8 +235,14 @@ func matchedTitle(key string, labels []string) string {
 		if prefix == "" && strings.HasPrefix(normalized, key) {
 			prefix = label
 		}
+		if partial == "" && strings.Contains(normalized, key) {
+			partial = label
+		}
 	}
-	return prefix
+	if prefix != "" {
+		return prefix
+	}
+	return partial
 }
 
 type searchHit struct {

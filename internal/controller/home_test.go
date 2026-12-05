@@ -108,7 +108,8 @@ func TestHomeShelves(t *testing.T) {
 		t.Fatalf("current seasons: %+v", home.Current)
 	}
 	if len(home.Latest) != 2 || home.Latest[0].EpisodeID != "unrelated-id" || home.Latest[0].EpisodeNumber != 2 ||
-		home.Latest[0].SeasonTitle != current.SeasonTitle || home.Latest[1].EpisodeID != "archive-latest" {
+		home.Latest[0].SeasonTitle != current.SeasonTitle || !home.Latest[0].Timestamp.Equal(now) ||
+		home.Latest[1].EpisodeID != "archive-latest" || !home.Latest[1].Timestamp.Equal(now.Add(-time.Hour)) {
 		t.Fatalf("recent episodes: %+v", home.Latest)
 	}
 	if home.Archive == nil || home.Archive.Year != 2021 || home.Archive.Quarter != 4 || len(home.Archive.Seasons) != 4 {

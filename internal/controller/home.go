@@ -36,11 +36,12 @@ type homeSeason struct {
 }
 
 type homeEpisode struct {
-	EpisodeID     string `json:"episode_id"`
-	EpisodeNumber int    `json:"episode_number"`
-	Title         string `json:"title"`
-	SeasonTitle   string `json:"season_title"`
-	ThumbnailURL  string `json:"thumbnail_url"`
+	EpisodeID     string    `json:"episode_id"`
+	EpisodeNumber int       `json:"episode_number"`
+	Title         string    `json:"title"`
+	SeasonTitle   string    `json:"season_title"`
+	ThumbnailURL  string    `json:"thumbnail_url"`
+	Timestamp     time.Time `json:"timestamp,omitzero"`
 }
 
 var japanBroadcastTime = time.FixedZone("JST", 9*60*60)
@@ -62,6 +63,7 @@ func GetHome(ctx context.Context, client *ent.Client, now time.Time) (Home, erro
 		home.Latest = append(home.Latest, homeEpisode{
 			EpisodeID: ep.EpisodeID, EpisodeNumber: ep.EpisodeNumber, Title: ep.Title,
 			SeasonTitle: parent.SeasonTitle, ThumbnailURL: utils.BuildEpisodeResponse(ep).ThumbnailURL,
+			Timestamp: ep.Timestamp,
 		})
 		if len(home.Latest) == 6 {
 			break

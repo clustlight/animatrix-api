@@ -153,6 +153,7 @@ type Filter struct {
 	Year         int
 	Quarter      int
 	UnknownMonth bool
+	MissingTID   bool
 	SeriesView   bool
 	Descending   bool
 	Keyword      string
@@ -209,6 +210,9 @@ WHERE sl.season_id = s.id AND l.kind = 'tag' AND l.id = requested.id))`, pq.Arra
 	}
 	if f.UnknownMonth {
 		conditions = append(conditions, "(s.first_month IS NULL OR s.first_month NOT BETWEEN 1 AND 12)")
+	}
+	if f.MissingTID {
+		conditions = append(conditions, "COALESCE(s.shoboi_tid, 0) <= 0")
 	}
 	var creditConditions []string
 	if f.Person != 0 {

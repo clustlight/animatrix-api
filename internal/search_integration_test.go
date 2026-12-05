@@ -168,6 +168,11 @@ func TestOpenSearchIntegration(t *testing.T) {
 		len(matches) != 1 || matches[0].SeriesID != "library" || matches[0].MatchedTitle != "にゃんぼう" {
 		t.Fatalf("season short-title suggestions: HTTP %d %s (%v)", suggestions.Code, suggestions.Body.String(), err)
 	}
+	suggestions = call("GET", "/v1/search/suggestions?q="+url.QueryEscape("ゃんぼ"), "")
+	if err := json.Unmarshal(suggestions.Body.Bytes(), &matches); err != nil || suggestions.Code != http.StatusOK ||
+		len(matches) != 1 || matches[0].SeriesID != "library" || matches[0].MatchedTitle != "にゃんぼう" {
+		t.Fatalf("substring suggestions: HTTP %d %s (%v)", suggestions.Code, suggestions.Body.String(), err)
+	}
 	ok("PATCH", "/v1/series/library", `{"aliases":[" 紺図書 ","紺としょ","紺トショ",""]}`)
 	await("紺トショ", "library")
 	suggestions = call("GET", "/v1/search/suggestions?q="+url.QueryEscape("紺としょ"), "")

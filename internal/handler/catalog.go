@@ -171,6 +171,13 @@ func catalogFilter(query url.Values) (catalog.Filter, error) {
 	default:
 		return f, catalog.ErrInvalid
 	}
+	switch query.Get("tid") {
+	case "":
+	case "missing":
+		f.MissingTID = true
+	default:
+		return f, catalog.ErrInvalid
+	}
 	if offset := query.Get("offset"); offset != "" {
 		if f.Offset, err = strconv.Atoi(offset); err != nil || f.Offset < 0 {
 			return f, catalog.ErrInvalid

@@ -27,12 +27,17 @@ func TestSuggestionsUseNormalizedTitleAndKeepMatchedLabel(t *testing.T) {
 			`"boost":3,"filter":{"term":{"exact_title":"ボザロ"}}`,
 			`"boost":2,"filter":{"prefix":{"suggestion_title":"ボザロ"}}`,
 			`"boost":1,"filter":{"prefix":{"exact_title":"ボザロ"}}`,
+			`"boost":0.5,"filter":{"wildcard":{"title_substring":"*ボザロ*"}}`,
 		} {
 			if !strings.Contains(string(body), want) {
 				t.Errorf("missing %s in %s", want, body)
 			}
 		}
-		_, _ = io.WriteString(w, `{"hits":{"hits":[{"_source":{"series_id":7,"suggestion_labels":["ぼざろ特番","ぼざろ"]}},{"_source":{"series_id":21,"suggestion_labels":["ボザロの番組"]}}]}}`)
+		_, _ = io.WriteString(w, `{"hits":{"hits":[
+			{"_source":{"series_id":7,"suggestion_labels":["ぼざろ特番","ぼざろ"]}},
+			{"_source":{"series_id":21,"suggestion_labels":["特集ボザロ","ボザロの番組"]}},
+			{"_source":{"series_id":38,"suggestion_labels":["特別編","ライブぼざろ特集"]}}
+		]}}`)
 	}))
 	defer server.Close()
 	idx, err := NewIndex(server.URL, "test", "", "")
@@ -40,9 +45,19 @@ func TestSuggestionsUseNormalizedTitleAndKeepMatchedLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := idx.Suggestions(context.Background(), " ﾎﾞざﾛ ")
-	want := []SuggestionHit{{SeriesID: 7, MatchedTitle: "ぼざろ"}, {SeriesID: 21, MatchedTitle: "ボザロの番組"}}
+	want := []SuggestionHit{
+		{SeriesID: 7, MatchedTitle: "ぼざろ"},
+		{SeriesID: 21, MatchedTitle: "ボザロの番組"},
+		{SeriesID: 38, MatchedTitle: "ライブぼざろ特集"},
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Suggestions = %+v, %v. Expected %+v", got, err, want)
+	}
+}
+
+func TestTitleSubstringPatternQuotesWildcardMetacharacters(t *testing.T) {
+	if got := titleSubstringPattern(`a\b*?`); got != `*a\\b\*\?*` {
+		t.Fatalf("unexpected wildcard pattern: %q", got)
 	}
 }
 

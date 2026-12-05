@@ -394,4 +394,31 @@ INSERT INTO seasons VALUES (31, 'links-auto', 2, 'Links auto', 4, 2025, 1, 301, 
 			t.Fatalf("manual credits: %+v, %v", preserved, err)
 		}
 	})
+	t.Run("missing TID includes each unlinked season", func(t *testing.T) {
+		if _, err := db.ExecContext(ctx, `
+UPDATE seasons SET shoboi_tid = CASE id WHEN 11 THEN NULL WHEN 22 THEN 0 WHEN 23 THEN -1 END
+WHERE id IN (11, 22, 23)`); err != nil {
+			t.Fatal(err)
+		}
+		check := func(filter Filter, want ...string) {
+			t.Helper()
+			results, err := store.Find(ctx, filter, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, match := range results.Items {
+				ids = append(ids, match.SeasonID)
+			}
+			if !slices.Equal(ids, want) {
+				t.Fatalf("season IDs = %v, want %v", ids, want)
+			}
+		}
+		check(Filter{MissingTID: true, Year: 2024}, "one-spring", "two-summer", "two-fall")
+		check(Filter{MissingTID: true, Year: 2024, Quarter: 2}, "one-spring")
+		if _, err := db.ExecContext(ctx, "UPDATE seasons SET shoboi_tid = 999 WHERE id = 22"); err != nil {
+			t.Fatal(err)
+		}
+		check(Filter{MissingTID: true, Year: 2024}, "one-spring", "two-fall")
+	})
 }
