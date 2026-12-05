@@ -44,5 +44,5 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("server started at :8080")
-	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index, syoboi, handler.NewCatalogRouter(store, client, index))))
+	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index, db, syoboi, handler.NewCatalogRouter(store, client, index))))
 }

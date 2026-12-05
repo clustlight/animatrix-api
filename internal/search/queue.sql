@@ -10,6 +10,12 @@ CREATE TABLE IF NOT EXISTS animatrix_search_queue (
 CREATE INDEX IF NOT EXISTS animatrix_search_queue_revision_idx
     ON animatrix_search_queue (revision);
 
+CREATE TABLE IF NOT EXISTS animatrix_search_sync_status (
+    index_name text PRIMARY KEY,
+    last_synced_at timestamptz,
+    last_sync_error_at timestamptz
+);
+
 CREATE OR REPLACE FUNCTION animatrix_enqueue_search_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE

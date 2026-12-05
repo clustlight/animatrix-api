@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"database/sql"
 	"net/http"
 
 	"github.com/clustlight/animatrix-api/ent"
@@ -11,7 +12,7 @@ import (
 	"github.com/go-chi/cors"
 )
 
-func NewRouter(client *ent.Client, index *search.Index, syoboi http.Handler, catalogHandlers ...http.Handler) *chi.Mux {
+func NewRouter(client *ent.Client, index *search.Index, db *sql.DB, syoboi http.Handler, catalogHandlers ...http.Handler) *chi.Mux {
 	r := chi.NewRouter()
 
 	r.Use(cors.Handler(cors.Options{
@@ -51,6 +52,7 @@ func NewRouter(client *ent.Client, index *search.Index, syoboi http.Handler, cat
 		api.Post("/episode/bulk", handler.BulkCreateEpisodeHandler(client))
 
 		api.Get("/search", handler.SearchHandler(client, index))
+		api.Get("/search/status", handler.SearchStatusHandler(db, index))
 		api.Get("/search/suggestions", handler.SearchSuggestionsHandler(client, index))
 		api.Mount("/syoboi", syoboi)
 		if len(catalogHandlers) != 0 {

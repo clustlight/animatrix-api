@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"database/sql"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -12,6 +13,15 @@ import (
 	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/clustlight/animatrix-api/internal/types"
 )
+
+func SearchStatusHandler(db *sql.DB, index *search.Index) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		status := index.Status(r.Context(), db)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(status)
+	}
+}
 
 func searchQuery(w http.ResponseWriter, r *http.Request) (string, bool) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))

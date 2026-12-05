@@ -44,6 +44,9 @@ func (idx *Index) Run(ctx context.Context, db *sql.DB) {
 	for ctx.Err() == nil {
 		if err := idx.sync(ctx, db, &suggestionsReady); err != nil && ctx.Err() == nil {
 			log.Printf("OpenSearch synchronization failed: %v", err)
+			if err := idx.recordSyncFailure(ctx, db); err != nil && ctx.Err() == nil {
+				log.Printf("record OpenSearch synchronization failure: %v", err)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -266,6 +269,13 @@ func (idx *Index) syncBatch(ctx context.Context, db *sql.DB) (int, error) {
 		USING unnest($1::text[], $2::bigint[], $3::bigint[]) done(kind, entity_id, revision)
 		WHERE (q.kind, q.entity_id, q.revision) = (done.kind, done.entity_id, done.revision)
 	`, pq.Array(kinds), pq.Array(ids), pq.Array(revisions)); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO animatrix_search_sync_status (index_name, last_synced_at)
+		VALUES ($1, clock_timestamp())
+		ON CONFLICT (index_name) DO UPDATE SET last_synced_at = EXCLUDED.last_synced_at
+	`, idx.name); err != nil {
 		return 0, err
 	}
 	return len(changes), tx.Commit()

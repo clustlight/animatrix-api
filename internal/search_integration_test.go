@@ -23,6 +23,18 @@ import (
 	_ "github.com/lib/pq"
 )
 
+func TestSearchStatusRouteWhenIndexIsDisabled(t *testing.T) {
+	router := NewRouter(nil, nil, nil, http.NotFoundHandler())
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/search/status", nil))
+	var status search.IndexStatus
+	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil ||
+		response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
+		status.State != "disabled" {
+		t.Fatalf("disabled search status: HTTP %d %s (%v)", response.Code, response.Body.String(), err)
+	}
+}
+
 func TestOpenSearchIntegration(t *testing.T) {
 	dsn := os.Getenv("ANIMATRIX_TEST_DATABASE_URL")
 	server := os.Getenv("ANIMATRIX_TEST_OPENSEARCH_URL")
@@ -72,7 +84,7 @@ func TestOpenSearchIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(client, idx, http.NotFoundHandler())
+	router := NewRouter(client, idx, db, http.NotFoundHandler())
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -183,6 +195,13 @@ func TestOpenSearchIntegration(t *testing.T) {
 	r := call("GET", "/v1/search?q="+url.QueryEscape("列車"), "")
 	if r.Code != http.StatusServiceUnavailable {
 		t.Fatalf("search outage: HTTP %d %s", r.Code, r.Body.String())
+	}
+	r = call("GET", "/v1/search/status", "")
+	var status search.IndexStatus
+	if err := json.Unmarshal(r.Body.Bytes(), &status); err != nil ||
+		r.Code != http.StatusOK || status.State != "unavailable" || status.IndexedDocuments != nil ||
+		status.PendingDocuments == nil || *status.PendingDocuments != 1 {
+		t.Fatalf("search status during outage: HTTP %d %s (%v)", r.Code, r.Body.String(), err)
 	}
 	time.Sleep(2500 * time.Millisecond)
 	var pending int
