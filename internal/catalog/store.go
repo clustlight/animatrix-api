@@ -71,16 +71,17 @@ type Person struct {
 }
 
 type Metadata struct {
-	MediaFormat   string   `json:"media_format"`
-	SourceType    string   `json:"source_type"`
-	Genres        []Label  `json:"genres"`
-	Tags          []Label  `json:"tags"`
-	Credits       []Credit `json:"credits"`
-	CreditsManual bool     `json:"-"`
-	GenresManual  bool     `json:"-"`
-	TagsManual    bool     `json:"-"`
-	FormatManual  bool     `json:"-"`
-	SourceManual  bool     `json:"-"`
+	MediaFormat   string           `json:"media_format"`
+	SourceType    string           `json:"source_type"`
+	Genres        []Label          `json:"genres"`
+	Tags          []Label          `json:"tags"`
+	Credits       []Credit         `json:"credits"`
+	CreditImages  map[int64]string `json:"credit_images,omitempty"`
+	CreditsManual bool             `json:"-"`
+	GenresManual  bool             `json:"-"`
+	TagsManual    bool             `json:"-"`
+	FormatManual  bool             `json:"-"`
+	SourceManual  bool             `json:"-"`
 }
 
 type Changes struct {
@@ -197,8 +198,10 @@ JOIN catalog_labels l ON l.id = sl.label_id WHERE sl.season_id = $1 ORDER BY l.n
 		return data, err
 	}
 	credits, err := db.QueryContext(ctx, `
-SELECT COALESCE(c.person_id, 0), c.kind, c.name, c.role, c.character, COALESCE(p.disambiguation, '')
+SELECT COALESCE(c.person_id, 0), c.kind, c.name, c.role, c.character, COALESCE(p.disambiguation, ''),
+       COALESCE(profile.image_url, '')
 FROM catalog_credits c LEFT JOIN catalog_people p ON p.id = c.person_id
+LEFT JOIN catalog_profiles profile ON profile.person_id = c.person_id AND c.kind IN ('cast', 'studio')
 WHERE c.season_id = $1 ORDER BY c.position`, id)
 	if err != nil {
 		return data, err
@@ -206,10 +209,17 @@ WHERE c.season_id = $1 ORDER BY c.position`, id)
 	defer credits.Close()
 	for credits.Next() {
 		var credit Credit
-		if err := credits.Scan(&credit.PersonID, &credit.Kind, &credit.Name, &credit.Role, &credit.Character, &credit.Disambiguation); err != nil {
+		var imageURL string
+		if err := credits.Scan(&credit.PersonID, &credit.Kind, &credit.Name, &credit.Role, &credit.Character, &credit.Disambiguation, &imageURL); err != nil {
 			return data, err
 		}
 		data.Credits = append(data.Credits, credit)
+		if imageURL != "" {
+			if data.CreditImages == nil {
+				data.CreditImages = make(map[int64]string)
+			}
+			data.CreditImages[credit.PersonID] = imageURL
+		}
 	}
 	return data, credits.Err()
 }

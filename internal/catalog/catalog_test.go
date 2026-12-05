@@ -297,4 +297,35 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 	t.Run("previous profile images migrate to URLs", func(t *testing.T) {
 		testProfileImageMigration(t, ctx, store, personID)
 	})
+	t.Run("season metadata includes cast and studio profile images", func(t *testing.T) {
+		credits := []Credit{
+			{Kind: "cast", Name: "画像あり声優", Role: "出演", Character: "主人公"},
+			{Kind: "studio", Name: "画像あり制作会社", Role: "制作"},
+			{Kind: "cast", Name: "画像なし声優", Role: "出演", Character: "友人"},
+		}
+		metadata, err := store.Update(ctx, "two-summer", Changes{Credits: &credits})
+		if err != nil || len(metadata.Credits) != len(credits) || len(metadata.CreditImages) != 0 {
+			t.Fatalf("season without profile images: %+v, %v", metadata, err)
+		}
+		castID, studioID := metadata.Credits[0].PersonID, metadata.Credits[1].PersonID
+		castURL, studioURL := "https://example.test/actor.jpg", "https://example.test/logo.png"
+		for id, imageURL := range map[int64]string{castID: castURL, studioID: studioURL} {
+			if _, err := store.UpdateProfile(ctx, id, ProfileChanges{ImageURL: &imageURL}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		metadata, err = store.Get(ctx, "two-summer")
+		if err != nil || len(metadata.CreditImages) != 2 ||
+			metadata.CreditImages[castID] != castURL || metadata.CreditImages[studioID] != studioURL {
+			t.Fatalf("season profile images: %+v, %v", metadata, err)
+		}
+		blank := ""
+		if _, err := store.UpdateProfile(ctx, castID, ProfileChanges{ImageURL: &blank}); err != nil {
+			t.Fatal(err)
+		}
+		metadata, err = store.Get(ctx, "two-summer")
+		if err != nil || len(metadata.CreditImages) != 1 || metadata.CreditImages[studioID] != studioURL {
+			t.Fatalf("season after clearing a profile image: %+v, %v", metadata, err)
+		}
+	})
 }
