@@ -38,6 +38,9 @@ func Open(ctx context.Context, db *sql.DB) (*Store, error) {
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return nil, err
 	}
+	if err := repairSyoboiCredits(ctx, tx); err != nil {
+		return nil, fmt.Errorf("repair Syoboi credits: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

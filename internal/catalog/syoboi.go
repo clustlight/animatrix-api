@@ -55,6 +55,27 @@ func splitCatalogLabels(value string) []string {
 }
 
 func splitCreditNames(value string) []string {
+	var names strings.Builder
+	depth := 0
+	for _, r := range value {
+		switch r {
+		case '(', '（':
+			depth++
+			continue
+		case ')', '）':
+			if depth > 0 {
+				depth--
+				continue
+			}
+		}
+		if depth == 0 {
+			names.WriteRune(r)
+		}
+	}
+	return splitCreditList(names.String())
+}
+
+func splitCreditList(value string) []string {
 	// A trailing ideographic comma can be part of a credited name.
 	value = strings.TrimSpace(value)
 	parts := strings.Split(strings.TrimSuffix(value, "、"), "、")
@@ -65,6 +86,14 @@ func splitCreditNames(value string) []string {
 }
 
 func parseSyoboi(category int, description string) Changes {
+	return parseSyoboiDescription(category, description, false)
+}
+
+func parseSyoboiDescription(category int, description string, legacyCredits bool) Changes {
+	creditNames := splitCreditNames
+	if legacyCredits {
+		creditNames = splitCreditList
+	}
 	var changes Changes
 	var genres, tags []string
 	var credits []Credit
@@ -123,7 +152,7 @@ func parseSyoboi(category int, description string) Changes {
 				continue
 			}
 		}
-		for _, name := range splitCreditNames(value) {
+		for _, name := range creditNames(value) {
 			switch section {
 			case "キャスト":
 				credits = append(credits, Credit{Kind: "cast", Name: name, Role: "出演", Character: role})
@@ -134,7 +163,8 @@ func parseSyoboi(category int, description string) Changes {
 						continue
 					}
 					kind := "staff"
-					if slices.Contains([]string{"アニメーション制作", "アニメ制作", "制作会社", "アニメーション制作協力", "制作協力", "製作"}, r) {
+					if r == "制作" && !legacyCredits ||
+						slices.Contains([]string{"アニメーション制作", "アニメ制作", "制作会社", "アニメーション制作協力", "制作協力", "製作"}, r) {
 						kind = "studio"
 					}
 					credits = append(credits, Credit{Kind: kind, Name: name, Role: r})

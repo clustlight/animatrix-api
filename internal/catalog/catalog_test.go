@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,34 @@ func TestParseSyoboiUsesExplicitClassificationAndCredits(t *testing.T) {
 	}
 	if !noChanges(parseSyoboi(7, "")) {
 		t.Fatal("an ambiguous Syoboi category must leave the format unset")
+	}
+}
+
+const annotatedCredits = `*スタッフ
+:監督・脚本:監督A(Studio Example)
+:制作:Studio Example
+:製作:製作委員会(配給会社A、Studio Example)
+*キャスト
+:登場人物A:声優A(#13、#14)、声優B（#18、#19）、声優C（#22(再放送)）、声優D(#24)
+:登場人物B:声優E、
+*メモ
+-後から追記した情報`
+
+func TestParseSyoboiIgnoresCreditNotes(t *testing.T) {
+	got := parseSyoboi(0, annotatedCredits)
+	want := []Credit{
+		{Kind: "staff", Name: "監督A", Role: "監督"},
+		{Kind: "staff", Name: "監督A", Role: "脚本"},
+		{Kind: "studio", Name: "Studio Example", Role: "制作"},
+		{Kind: "studio", Name: "製作委員会", Role: "製作"},
+		{Kind: "cast", Name: "声優A", Role: "出演", Character: "登場人物A"},
+		{Kind: "cast", Name: "声優B", Role: "出演", Character: "登場人物A"},
+		{Kind: "cast", Name: "声優C", Role: "出演", Character: "登場人物A"},
+		{Kind: "cast", Name: "声優D", Role: "出演", Character: "登場人物A"},
+		{Kind: "cast", Name: "声優E、", Role: "出演", Character: "登場人物B"},
+	}
+	if got.Credits == nil || !slices.Equal(*got.Credits, want) {
+		t.Fatalf("credits = %v, want %v", got.Credits, want)
 	}
 }
 
@@ -157,5 +186,60 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 	saved, err := store.Get(ctx, "one-spring")
 	if err != nil || saved.MediaFormat != "movie" || len(saved.Tags) != 0 || len(saved.Credits) != 2 {
 		t.Fatalf("refresh must preserve manual tags and credits: %+v, %v", saved, err)
+	}
+
+	// Simulate snapshots written by the old parser and a season with only a saved description.
+	for _, query := range []string{
+		"UPDATE seasons SET description = $1 WHERE id IN (11, 21, 22)",
+		"INSERT INTO seasons VALUES (23, 'two-fall', 2, 'Two Fall', 3, 2024, 10, 202, $1)",
+	} {
+		if _, err := db.ExecContext(ctx, query, annotatedCredits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "DELETE FROM catalog_migrations WHERE name = 'syoboi_credit_names_v1'"); err != nil {
+		t.Fatal(err)
+	}
+	legacy := parseSyoboiDescription(0, annotatedCredits, true)
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateFields(ctx, tx, 21, Changes{Credits: legacy.Credits}, false); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, db); err != nil {
+		t.Fatal("repair existing credits:", err)
+	}
+	if _, err := Open(ctx, db); err != nil {
+		t.Fatal("reopen after repair:", err)
+	}
+	for _, seasonID := range []string{"two-spring", "two-fall"} {
+		meta, err := store.Get(ctx, seasonID)
+		if err != nil || len(meta.Credits) != 9 ||
+			!slices.ContainsFunc(meta.Credits, func(c Credit) bool { return c.Kind == "studio" && c.Name == "Studio Example" }) {
+			t.Fatalf("repaired %s: %+v, %v", seasonID, meta, err)
+		}
+	}
+	for _, keyword := range []string{"", "  ", "#14)", "Studio Example)"} {
+		if people, err := store.FindPeople(ctx, keyword); err != nil || len(people) != 0 {
+			t.Fatalf("find %q = %+v, %v", keyword, people, err)
+		}
+	}
+	people, err := store.FindPeople(ctx, "声優A")
+	if err != nil || len(people) != 1 || people[0].Name != "声優A" {
+		t.Fatalf("find repaired cast member = %+v, %v", people, err)
+	}
+	saved, err = store.Get(ctx, "one-spring")
+	if err != nil || !saved.CreditsManual || len(saved.Credits) != 2 || saved.Credits[0].PersonID != personID {
+		t.Fatalf("repair changed manual credits: %+v, %v", saved, err)
+	}
+	var description string
+	if err := db.QueryRowContext(ctx, "SELECT description FROM seasons WHERE id = 21").Scan(&description); err != nil || description != annotatedCredits {
+		t.Fatalf("repair changed saved description: %q, %v", description, err)
 	}
 }

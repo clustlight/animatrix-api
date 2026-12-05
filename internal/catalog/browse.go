@@ -86,12 +86,16 @@ RETURNING id, kind, name, disambiguation, reading, aliases`, id, reading, pq.Arr
 }
 
 func (s *Store) FindPeople(ctx context.Context, keyword string) ([]Person, error) {
+	key := search.NormalizeTitle(keyword)
+	if key == "" {
+		return []Person{}, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT p.id, p.kind, p.name, p.disambiguation FROM catalog_people p
 WHERE (strpos(p.name_key, $1) > 0 OR EXISTS(SELECT 1 FROM unnest(p.search_aliases) name WHERE strpos(name, $1) > 0))
   AND EXISTS(SELECT 1 FROM catalog_credits c WHERE c.person_id = p.id)
 ORDER BY (p.name_key = $1) DESC, (strpos(p.name_key, $1) = 1) DESC, p.name, p.id LIMIT 40`,
-		search.NormalizeTitle(keyword))
+		key)
 	if err != nil {
 		return nil, err
 	}

@@ -50,3 +50,7 @@ CREATE TABLE IF NOT EXISTS catalog_credits (
 );
 
 CREATE INDEX IF NOT EXISTS catalog_credits_by_person ON catalog_credits(person_id, season_id, role);
+
+CREATE TABLE IF NOT EXISTS catalog_migrations (
+    name text PRIMARY KEY
+);
