@@ -72,7 +72,7 @@ func TestOpenSearchIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(client, idx)
+	router := NewRouter(client, idx, http.NotFoundHandler())
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()

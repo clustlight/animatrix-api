@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"net/http"
+
 	"github.com/clustlight/animatrix-api/ent"
 	"github.com/clustlight/animatrix-api/internal/handler"
 	"github.com/clustlight/animatrix-api/internal/search"
@@ -9,7 +11,7 @@ import (
 	"github.com/go-chi/cors"
 )
 
-func NewRouter(client *ent.Client, index *search.Index) *chi.Mux {
+func NewRouter(client *ent.Client, index *search.Index, syoboi http.Handler) *chi.Mux {
 	r := chi.NewRouter()
 
 	r.Use(cors.Handler(cors.Options{
@@ -50,7 +52,7 @@ func NewRouter(client *ent.Client, index *search.Index) *chi.Mux {
 
 		api.Get("/search", handler.SearchHandler(client, index))
 		api.Get("/search/suggestions", handler.SearchSuggestionsHandler(client, index))
-		api.Mount("/syoboi", handler.NewSyoboiRouter())
+		api.Mount("/syoboi", syoboi)
 	})
 	return r
 }

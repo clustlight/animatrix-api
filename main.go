@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/clustlight/animatrix-api/internal"
+	"github.com/clustlight/animatrix-api/internal/handler"
 	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/clustlight/animatrix-api/internal/utils"
 )
@@ -32,6 +33,10 @@ func main() {
 		go index.Run(context.Background(), db)
 	}
 
+	syoboi, err := handler.NewSyoboiRouter(context.Background(), db)
+	if err != nil {
+		log.Fatal(err)
+	}
 	log.Println("server started at :8080")
-	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index)))
+	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index, syoboi)))
 }

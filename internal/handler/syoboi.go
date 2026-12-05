@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 const (
 	syoboiEndpoint       = "https://cal.syoboi.jp/json.php"
+	syoboiTitleEndpoint  = "https://cal.syoboi.jp/db.php"
 	syoboiResponseLimit  = 4 << 20
 	syoboiRequestGap     = time.Second
 	syoboiCacheEntries   = 128
@@ -27,6 +29,7 @@ const (
 
 type syoboiHandler struct {
 	client      *http.Client
+	db          *sql.DB
 	upstream    chan struct{}
 	nextRequest time.Time // Accessed while holding upstream.
 	cacheMu     sync.Mutex
@@ -38,14 +41,22 @@ type syoboiCacheEntry struct {
 	expires time.Time
 }
 
-func NewSyoboiRouter() http.Handler {
+func NewSyoboiRouter(ctx context.Context, db *sql.DB) (http.Handler, error) {
+	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := db.ExecContext(setup, syoboiRefreshSchema); err != nil {
+		return nil, fmt.Errorf("create Syoboi refresh table: %w", err)
+	}
 	client := &http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	return newSyoboiHandler(client).routes()
+	h := newSyoboiHandler(client)
+	h.db = db
+	go h.runTitleRefresh(ctx)
+	return h.routes(), nil
 }
 
 func newSyoboiHandler(client *http.Client) *syoboiHandler {
@@ -61,6 +72,8 @@ func (h *syoboiHandler) routes() http.Handler {
 	r.Get("/titles", h.searchTitles)
 	r.Get("/titles/{tid}", h.getTitle)
 	r.Get("/titles/{tid}/programs", h.getPrograms)
+	r.Get("/refresh", h.getTitleRefresh)
+	r.Post("/refresh", h.startTitleRefresh)
 	return r
 }
 
@@ -123,56 +136,23 @@ func (h *syoboiHandler) lookup(ctx context.Context, query, field string, optiona
 	if body := h.cached(query); body != nil {
 		return body, nil
 	}
-	select {
-	case h.upstream <- struct{}{}:
-		defer func() { <-h.upstream }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if err := h.acquireUpstream(ctx); err != nil {
+		return nil, err
 	}
+	defer h.releaseUpstream()
 	// A request that finished while we were waiting may have populated the cache.
 	if body := h.cached(query); body != nil {
 		return body, nil
 	}
-	if delay := time.Until(h.nextRequest); delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	return h.request(ctx, query, field, optionalFields)
-}
-
-func (h *syoboiHandler) request(ctx context.Context, query, field string, optionalFields []string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, syoboiEndpoint+"?"+query, nil)
-	if err != nil {
+	if err := h.waitForUpstream(ctx); err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Animatrix-API/1 (+https://github.com/clustlight/animatrix-api)")
-
-	delay := syoboiRequestGap
-	defer func() { h.nextRequest = time.Now().Add(delay) }()
-	resp, err := h.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-			delay = syoboiRetryDelay(resp.Header.Get("Retry-After"))
-		}
-		return nil, fmt.Errorf("unexpected Syoboi status: %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, syoboiResponseLimit+1))
+	body, headers, err := h.get(ctx, syoboiEndpoint+"?"+query, "application/json")
 	if err != nil {
 		return nil, err
 	}
 	var data map[string]json.RawMessage
-	if len(body) > syoboiResponseLimit || json.Unmarshal(body, &data) != nil || data[field] == nil {
+	if json.Unmarshal(body, &data) != nil || data[field] == nil {
 		return nil, errors.New("invalid Syoboi response")
 	}
 	result := map[string]json.RawMessage{field: data[field]}
@@ -183,8 +163,75 @@ func (h *syoboiHandler) request(ctx context.Context, query, field string, option
 	if err != nil {
 		return nil, err
 	}
-	h.remember(query, body, syoboiCacheExpiry(resp.Header))
+	h.remember(query, body, syoboiCacheExpiry(headers))
 	return body, nil
+}
+
+func (h *syoboiHandler) acquireUpstream(ctx context.Context) error {
+	select {
+	case h.upstream <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *syoboiHandler) releaseUpstream() {
+	<-h.upstream
+}
+
+func (h *syoboiHandler) waitForUpstream(ctx context.Context) error {
+	if delay := time.Until(h.nextRequest); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+type syoboiStatusError struct {
+	status     int
+	retryAfter time.Duration
+}
+
+func (err *syoboiStatusError) Error() string {
+	return fmt.Sprintf("unexpected Syoboi status: %d", err.status)
+}
+
+func (h *syoboiHandler) get(ctx context.Context, endpoint, accept string) ([]byte, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Accept", accept)
+	req.Header.Set("User-Agent", "Animatrix-API/1 (+https://github.com/clustlight/animatrix-api)")
+
+	delay := syoboiRequestGap
+	defer func() { h.nextRequest = time.Now().Add(delay) }()
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			delay = syoboiRetryDelay(resp.Header.Get("Retry-After"))
+		}
+		return nil, nil, &syoboiStatusError{status: resp.StatusCode, retryAfter: delay}
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, syoboiResponseLimit+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(body) > syoboiResponseLimit {
+		return nil, nil, errors.New("Syoboi response is too large")
+	}
+	return body, resp.Header, nil
 }
 
 func (h *syoboiHandler) cached(query string) []byte {
