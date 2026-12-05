@@ -60,13 +60,29 @@ CREATE TABLE IF NOT EXISTS catalog_profiles (
     wikidata_id text NOT NULL DEFAULT '',
     manual_links jsonb NOT NULL DEFAULT '{}',
     wikidata_links jsonb NOT NULL DEFAULT '{}',
-    image_candidate jsonb,
-    published_image jsonb,
+    image_url text NOT NULL DEFAULT '',
     refresh_at timestamptz,
     last_synced_at timestamptz,
     sync_error text NOT NULL DEFAULT '',
     attempts integer NOT NULL DEFAULT 0
 );
+
+ALTER TABLE catalog_profiles ADD COLUMN IF NOT EXISTS image_url text NOT NULL DEFAULT '';
+
+DO $$
+BEGIN
+    INSERT INTO catalog_migrations (name) VALUES ('catalog_profile_image_url')
+    ON CONFLICT DO NOTHING;
+    IF FOUND AND EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'catalog_profiles'::regclass AND attname = 'published_image' AND NOT attisdropped
+    ) THEN
+        UPDATE catalog_profiles
+        SET image_url = published_image->>'url'
+        WHERE image_url = '' AND published_image->>'url' LIKE 'https://%';
+    END IF;
+END;
+$$;
 
 CREATE INDEX IF NOT EXISTS catalog_profiles_refresh
     ON catalog_profiles(refresh_at) WHERE refresh_at IS NOT NULL;

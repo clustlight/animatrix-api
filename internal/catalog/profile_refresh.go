@@ -53,15 +53,13 @@ ORDER BY p.refresh_at, p.person_id LIMIT 1`).Scan(&id, &wikidataID, &kind, &atte
 		return err
 	}
 
-	links, candidate, fetchErr := source.profile(ctx, wikidataID, kind)
+	links, fetchErr := source.profileLinks(ctx, wikidataID, kind)
 	if fetchErr != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if errors.Is(fetchErr, errWikidataMismatch) {
 		_, err := tx.ExecContext(ctx, `
-UPDATE catalog_profiles SET refresh_at = NULL, sync_error = 'entity_mismatch', attempts = 0, wikidata_links = '{}',
-    image_candidate = NULL,
-    published_image = CASE WHEN published_image->>'provider' = 'commons' THEN NULL ELSE published_image END
+UPDATE catalog_profiles SET refresh_at = NULL, sync_error = 'entity_mismatch', attempts = 0, wikidata_links = '{}'
 WHERE person_id = $1 AND wikidata_id = $2`, id, wikidataID)
 		if err != nil {
 			return err
@@ -70,42 +68,24 @@ WHERE person_id = $1 AND wikidata_id = $2`, id, wikidataID)
 	}
 	if fetchErr != nil {
 		log.Printf("fetch catalog profile for %s: %v", wikidataID, fetchErr)
-		return deferProfileRefresh(ctx, tx, id, wikidataID, attempts, links, fetchErr)
+		return deferProfileRefresh(ctx, tx, id, wikidataID, attempts, fetchErr)
 	}
 
 	linkData, err := json.Marshal(links)
 	if err != nil {
 		return err
 	}
-	var imageData any
-	if candidate != nil {
-		data, err := json.Marshal(candidate)
-		if err != nil {
-			return err
-		}
-		imageData = string(data)
-	}
 	_, err = tx.ExecContext(ctx, `
-UPDATE catalog_profiles SET wikidata_links = $3::jsonb, image_candidate = $4::jsonb,
-    published_image = CASE WHEN published_image->>'provider' = 'commons'
-        AND published_image->>'key' IS DISTINCT FROM $4::jsonb->>'key' THEN NULL ELSE published_image END,
+UPDATE catalog_profiles SET wikidata_links = $3::jsonb,
     refresh_at = clock_timestamp() + interval '30 days', last_synced_at = clock_timestamp(), sync_error = '', attempts = 0
-WHERE person_id = $1 AND wikidata_id = $2`, id, wikidataID, string(linkData), imageData)
+WHERE person_id = $1 AND wikidata_id = $2`, id, wikidataID, string(linkData))
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func deferProfileRefresh(ctx context.Context, tx *sql.Tx, id int64, wikidataID string, attempts int, links map[string]string, fetchErr error) error {
-	var linkData any
-	if links != nil {
-		data, err := json.Marshal(links)
-		if err != nil {
-			return err
-		}
-		linkData = string(data)
-	}
+func deferProfileRefresh(ctx context.Context, tx *sql.Tx, id int64, wikidataID string, attempts int, fetchErr error) error {
 	issue := "unavailable"
 	wait := time.Minute << min(attempts, 2)
 	var rateLimit *wikimediaDelay
@@ -126,8 +106,8 @@ ON CONFLICT (source) DO UPDATE SET resume_at = GREATEST(catalog_profile_source_p
 	}
 	_, err := tx.ExecContext(ctx, `
 UPDATE catalog_profiles SET refresh_at = clock_timestamp() + $3 * interval '1 second', sync_error = $4,
-    attempts = LEAST(attempts + 1, 3), wikidata_links = COALESCE($5::jsonb, wikidata_links)
-WHERE person_id = $1 AND wikidata_id = $2`, id, wikidataID, wait.Seconds(), issue, linkData)
+    attempts = LEAST(attempts + 1, 3)
+WHERE person_id = $1 AND wikidata_id = $2`, id, wikidataID, wait.Seconds(), issue)
 	if err != nil {
 		return err
 	}

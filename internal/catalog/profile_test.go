@@ -3,7 +3,6 @@ package catalog
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -23,15 +22,23 @@ func testProfileRefresh(t *testing.T, ctx context.Context, store *Store, id int6
 	t.Helper()
 	qid := "Q990000000000001"
 	manualWebsite := "https://example.test/manual"
+	imageURL := "https://example.test/portrait.jpg"
 	hidden := ""
-	profile, err := store.UpdateProfile(ctx, id, ProfileChanges{
+	profile, err := store.UpdateProfile(ctx, id, ProfileChanges{ImageURL: &imageURL})
+	if err != nil || profile.ImageURL != imageURL || profile.WikidataID != "" {
+		t.Fatalf("save just the image URL = %+v, %v", profile, err)
+	}
+	insecureURL := "http://example.test/portrait.jpg"
+	if _, err := store.UpdateProfile(ctx, id, ProfileChanges{ImageURL: &insecureURL}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("insecure image URL = %v", err)
+	}
+	profile, err = store.UpdateProfile(ctx, id, ProfileChanges{
 		WikidataID: &qid, ManualLinks: map[string]*string{"website": &manualWebsite, "x": &hidden},
 	})
 	if err != nil || profile.WikidataID != qid || profile.RefreshAt == nil {
 		t.Fatalf("bind profile = %+v, %v", profile, err)
 	}
 	source := NewWikimedia()
-	version := "first"
 	rateLimited := false
 	requests := 0
 	source.client.Transport = profileTransport(func(r *http.Request) (*http.Response, error) {
@@ -58,21 +65,6 @@ func testProfileRefresh(t *testing.T, ctx context.Context, store *Store, id int6
 				"P2002":[{"mainsnak":{"datavalue":{"value":"example_handle"}}}],
 				"P18":[{"mainsnak":{"datavalue":{"value":"Example portrait.jpg"}}}]
 			}}}}`), nil
-		case "query":
-			if r.URL.Query().Get("titles") != "File:Example portrait.jpg" {
-				t.Fatalf("unexpected Commons file request: %s", r.URL)
-			}
-			return profileResponse(fmt.Sprintf(`{"query":{"pages":[{"imageinfo":[{
-				"thumburl":"https://thumb.wikimedia.org/example.jpg",
-				"descriptionurl":"https://commons.wikimedia.org/wiki/File:Example_portrait.jpg",
-				"sha1":%q, "extmetadata":{
-					"Artist":{"value":"<a>Example Author</a>"},
-					"AttributionRequired":{"value":"true"},
-					"LicenseShortName":{"value":"CC BY-SA 4.0"},
-					"LicenseUrl":{"value":"https://creativecommons.org/licenses/by-sa/4.0/"},
-					"Restrictions":{"value":"personality"}
-				}
-			}]}]}}`, version)), nil
 		default:
 			t.Fatalf("unexpected Wikimedia request: %s", r.URL)
 			return nil, nil
@@ -90,19 +82,10 @@ func testProfileRefresh(t *testing.T, ctx context.Context, store *Store, id int6
 		return profile
 	}
 	profile = refresh()
-	if profile.LastSyncedAt == nil || profile.Image != nil || profile.ImageCandidate == nil ||
-		!profile.ImageCandidate.CanPublish || profile.ImageCandidate.Author != "Example Author" ||
-		profile.ImageCandidate.Restrictions != "personality" || profile.Links["website"] != manualWebsite ||
+	if requests != 1 || profile.LastSyncedAt == nil || profile.ImageURL != imageURL ||
+		profile.Links["website"] != manualWebsite ||
 		profile.WikidataLinks["website"] != "https://example.test/wikidata" || profile.Links["x"] != "" {
 		t.Fatalf("unexpected first refresh: %+v", profile)
-	}
-	candidate := profile.ImageCandidate.Key
-	if _, err := store.ApproveProfileImage(ctx, id, ProfileImageApproval{CandidateKey: candidate}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("approval without confirmation = %v", err)
-	}
-	profile, err = store.ApproveProfileImage(ctx, id, ProfileImageApproval{CandidateKey: candidate, RightsConfirmed: true})
-	if err != nil || profile.Image == nil || profile.Image.Key != candidate {
-		t.Fatalf("approval = %+v, %v", profile, err)
 	}
 	if _, err := store.QueueProfileRefresh(ctx, id); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("refresh immediately after sync = %v", err)
@@ -114,23 +97,13 @@ UPDATE catalog_profiles SET last_synced_at = now() - interval '11 minutes' WHERE
 	if _, err := store.QueueProfileRefresh(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	version = "second"
 	profile = refresh()
-	if profile.Image != nil || profile.ImageCandidate == nil || profile.ImageCandidate.Key == candidate {
-		t.Fatalf("new asset must be reviewed: %+v", profile)
-	}
-	if _, err := store.ApproveProfileImage(ctx, id, ProfileImageApproval{CandidateKey: candidate, RightsConfirmed: true}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("approval of superseded asset = %v", err)
+	if profile.ImageURL != imageURL {
+		t.Fatalf("refresh changed image URL: %+v", profile)
 	}
 	profile, err = store.UpdateProfile(ctx, id, ProfileChanges{ManualLinks: map[string]*string{"x": nil}})
 	if err != nil || profile.Links["x"] != "https://x.com/example_handle" || profile.Links["website"] != manualWebsite {
 		t.Fatalf("remove one override = %+v, %v", profile, err)
-	}
-	profile, err = store.ApproveProfileImage(ctx, id, ProfileImageApproval{RightsConfirmed: true, ManualImage: &ProfileImage{
-		URL: "https://example.test/portrait.jpg", SourceURL: "https://example.test/press", License: "掲載許可済み",
-	}})
-	if err != nil || profile.Image == nil || profile.Image.Provider != "manual" {
-		t.Fatalf("approved manual asset = %+v, %v", profile, err)
 	}
 	if _, err := store.db.ExecContext(ctx, "UPDATE catalog_profiles SET refresh_at = now() WHERE person_id = $1", id); err != nil {
 		t.Fatal(err)
@@ -138,7 +111,7 @@ UPDATE catalog_profiles SET last_synced_at = now() - interval '11 minutes' WHERE
 	rateLimited = true
 	profile = refresh()
 	if profile.SyncError != "rate_limited" || profile.RefreshAt == nil ||
-		time.Until(*profile.RefreshAt) < 170*time.Second || profile.Image == nil || profile.Image.Provider != "manual" {
+		time.Until(*profile.RefreshAt) < 170*time.Second || profile.ImageURL != imageURL {
 		t.Fatalf("refresh after throttling = %+v", profile)
 	}
 	previousRequests := requests
@@ -151,8 +124,43 @@ UPDATE catalog_profiles SET last_synced_at = now() - interval '11 minutes' WHERE
 	}
 	profile, err = store.UpdateProfile(ctx, id, ProfileChanges{WikidataID: &hidden})
 	if err != nil || profile.WikidataID != "" || profile.RefreshAt != nil ||
-		profile.Image == nil || profile.Image.Provider != "manual" || profile.Links["website"] != manualWebsite {
+		profile.ImageURL != imageURL || profile.Links["website"] != manualWebsite {
 		t.Fatalf("unlink should retain manual profile details: %+v, %v", profile, err)
+	}
+	if profile, err := store.UpdateProfile(ctx, id, ProfileChanges{ImageURL: &hidden}); err != nil ||
+		profile.ImageURL != "" || profile.Links["website"] != manualWebsite {
+		t.Fatalf("clear image URL = %+v, %v", profile, err)
+	}
+}
+
+func testProfileImageMigration(t *testing.T, ctx context.Context, store *Store, id int64) {
+	t.Helper()
+	if _, err := store.db.ExecContext(ctx, `
+ALTER TABLE catalog_profiles ADD COLUMN published_image jsonb;
+ALTER TABLE catalog_profiles DROP COLUMN image_url;
+DELETE FROM catalog_migrations WHERE name = 'catalog_profile_image_url'`); err != nil {
+		t.Fatal(err)
+	}
+	legacyURL := "https://example.test/previous.jpg"
+	if _, err := store.db.ExecContext(ctx, `
+UPDATE catalog_profiles SET published_image = jsonb_build_object('url', $2::text) WHERE person_id = $1`, id, legacyURL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, store.db); err != nil {
+		t.Fatal(err)
+	}
+	if profile, err := store.Profile(ctx, id); err != nil || profile.ImageURL != legacyURL {
+		t.Fatalf("migrate existing image URL = %+v, %v", profile, err)
+	}
+	blank := ""
+	if _, err := store.UpdateProfile(ctx, id, ProfileChanges{ImageURL: &blank}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, store.db); err != nil {
+		t.Fatal(err)
+	}
+	if profile, err := store.Profile(ctx, id); err != nil || profile.ImageURL != "" {
+		t.Fatalf("schema reinstall restored a removed image = %+v, %v", profile, err)
 	}
 }
 

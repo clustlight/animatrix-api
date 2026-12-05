@@ -15,38 +15,20 @@ import (
 )
 
 type Profile struct {
-	WikidataID     string            `json:"wikidata_id"`
-	Links          map[string]string `json:"links"`
-	ManualLinks    map[string]string `json:"manual_links"`
-	WikidataLinks  map[string]string `json:"wikidata_links"`
-	Image          *ProfileImage     `json:"image,omitempty"`
-	ImageCandidate *ProfileImage     `json:"image_candidate,omitempty"`
-	RefreshAt      *time.Time        `json:"refresh_at,omitempty"`
-	LastSyncedAt   *time.Time        `json:"last_synced_at,omitempty"`
-	SyncError      string            `json:"sync_error,omitempty"`
-}
-
-type ProfileImage struct {
-	Key          string `json:"key,omitempty"`
-	Provider     string `json:"provider"`
-	URL          string `json:"url"`
-	SourceURL    string `json:"source_url"`
-	Author       string `json:"author,omitempty"`
-	License      string `json:"license"`
-	LicenseURL   string `json:"license_url,omitempty"`
-	Restrictions string `json:"restrictions,omitempty"`
-	CanPublish   bool   `json:"can_publish"`
+	WikidataID    string            `json:"wikidata_id"`
+	Links         map[string]string `json:"links"`
+	ManualLinks   map[string]string `json:"manual_links"`
+	WikidataLinks map[string]string `json:"wikidata_links"`
+	ImageURL      string            `json:"image_url"`
+	RefreshAt     *time.Time        `json:"refresh_at,omitempty"`
+	LastSyncedAt  *time.Time        `json:"last_synced_at,omitempty"`
+	SyncError     string            `json:"sync_error,omitempty"`
 }
 
 type ProfileChanges struct {
 	WikidataID  *string            `json:"wikidata_id"`
 	ManualLinks map[string]*string `json:"manual_links"`
-}
-
-type ProfileImageApproval struct {
-	CandidateKey    string        `json:"candidate_key"`
-	RightsConfirmed bool          `json:"rights_confirmed"`
-	ManualImage     *ProfileImage `json:"manual_image"`
+	ImageURL    *string            `json:"image_url"`
 }
 
 var wikidataIDPattern = regexp.MustCompile(`^Q[1-9][0-9]{0,15}$`)
@@ -71,27 +53,22 @@ func validProfileLink(key string) bool {
 
 func (s *Store) Profile(ctx context.Context, id int64) (Profile, error) {
 	profile := Profile{WikidataLinks: map[string]string{}, ManualLinks: map[string]string{}, Links: map[string]string{}}
-	var manual, automatic, candidate, published []byte
+	var manual, automatic []byte
 	err := s.db.QueryRowContext(ctx, `
-SELECT wikidata_id, manual_links, wikidata_links, image_candidate, published_image, refresh_at, last_synced_at, sync_error
+SELECT wikidata_id, manual_links, wikidata_links, image_url, refresh_at, last_synced_at, sync_error
 FROM catalog_profiles WHERE person_id = $1`, id).Scan(
-		&profile.WikidataID, &manual, &automatic, &candidate, &published, &profile.RefreshAt, &profile.LastSyncedAt, &profile.SyncError)
+		&profile.WikidataID, &manual, &automatic, &profile.ImageURL, &profile.RefreshAt, &profile.LastSyncedAt, &profile.SyncError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return profile, nil
 	}
 	if err != nil {
 		return profile, err
 	}
-	for _, field := range []struct {
-		data   []byte
-		target any
-	}{{manual, &profile.ManualLinks}, {automatic, &profile.WikidataLinks},
-		{candidate, &profile.ImageCandidate}, {published, &profile.Image}} {
-		if len(field.data) > 0 {
-			if err := json.Unmarshal(field.data, field.target); err != nil {
-				return profile, err
-			}
-		}
+	if err := json.Unmarshal(manual, &profile.ManualLinks); err != nil {
+		return profile, err
+	}
+	if err := json.Unmarshal(automatic, &profile.WikidataLinks); err != nil {
+		return profile, err
 	}
 	for key, value := range profile.WikidataLinks {
 		profile.Links[key] = value
@@ -114,6 +91,13 @@ func (s *Store) UpdateProfile(ctx context.Context, id int64, changes ProfileChan
 		}
 		changes.WikidataID = &normalized
 	}
+	if changes.ImageURL != nil {
+		imageURL := strings.TrimSpace(*changes.ImageURL)
+		if imageURL != "" && !profileURL(imageURL, true) {
+			return Profile{}, ErrInvalid
+		}
+		changes.ImageURL = &imageURL
+	}
 	set := make(map[string]string)
 	remove := []string{}
 	for key, field := range changes.ManualLinks {
@@ -135,20 +119,18 @@ func (s *Store) UpdateProfile(ctx context.Context, id int64, changes ProfileChan
 		return Profile{}, err
 	}
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO catalog_profiles AS p (person_id, wikidata_id, manual_links, refresh_at)
-VALUES ($1, COALESCE($2, ''), $3::jsonb, CASE WHEN COALESCE($2, '') <> '' THEN now() END)
+INSERT INTO catalog_profiles AS p (person_id, wikidata_id, manual_links, image_url, refresh_at)
+VALUES ($1, COALESCE($2, ''), $3::jsonb, COALESCE($5, ''), CASE WHEN COALESCE($2, '') <> '' THEN now() END)
 ON CONFLICT (person_id) DO UPDATE SET
     manual_links = (p.manual_links - $4::text[]) || EXCLUDED.manual_links,
     wikidata_id = COALESCE($2, p.wikidata_id),
     wikidata_links = CASE WHEN p.wikidata_id <> COALESCE($2, p.wikidata_id) THEN '{}' ELSE p.wikidata_links END,
-    image_candidate = CASE WHEN p.wikidata_id <> COALESCE($2, p.wikidata_id) THEN NULL ELSE p.image_candidate END,
-    published_image = CASE WHEN p.wikidata_id <> COALESCE($2, p.wikidata_id)
-        AND p.published_image->>'provider' = 'commons' THEN NULL ELSE p.published_image END,
+    image_url = COALESCE($5, p.image_url),
     refresh_at = CASE WHEN p.wikidata_id <> COALESCE($2, p.wikidata_id) THEN EXCLUDED.refresh_at ELSE p.refresh_at END,
     last_synced_at = CASE WHEN p.wikidata_id <> COALESCE($2, p.wikidata_id) THEN NULL ELSE p.last_synced_at END,
     sync_error = CASE WHEN p.wikidata_id <> COALESCE($2, p.wikidata_id) THEN '' ELSE p.sync_error END,
     attempts = CASE WHEN p.wikidata_id <> COALESCE($2, p.wikidata_id) THEN 0 ELSE p.attempts END`,
-		id, changes.WikidataID, string(links), pq.Array(remove))
+		id, changes.WikidataID, string(links), pq.Array(remove), changes.ImageURL)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -168,57 +150,6 @@ WHERE person_id = $1 AND wikidata_id <> '' AND attempts = 0
 			return Profile{}, err
 		}
 		return Profile{}, ErrInvalid
-	}
-	return s.Profile(ctx, id)
-}
-
-func (s *Store) ApproveProfileImage(ctx context.Context, id int64, approval ProfileImageApproval) (Profile, error) {
-	if !approval.RightsConfirmed || (approval.CandidateKey == "") == (approval.ManualImage == nil) {
-		return Profile{}, ErrInvalid
-	}
-	if image := approval.ManualImage; image != nil {
-		// Manual assets are supplied by the editor, such as from a licensed press kit.
-		asset := ProfileImage{
-			Provider: "manual", URL: strings.TrimSpace(image.URL), SourceURL: strings.TrimSpace(image.SourceURL),
-			Author: strings.TrimSpace(image.Author), License: strings.TrimSpace(image.License),
-			LicenseURL: strings.TrimSpace(image.LicenseURL), CanPublish: true,
-		}
-		if !profileURL(asset.URL, true) || !profileURL(asset.SourceURL, false) || asset.License == "" ||
-			len(asset.Author) > 1000 || len(asset.License) > 1000 ||
-			(asset.LicenseURL != "" && !profileURL(asset.LicenseURL, false)) {
-			return Profile{}, ErrInvalid
-		}
-		data, err := json.Marshal(asset)
-		if err != nil {
-			return Profile{}, err
-		}
-		if _, err := s.db.ExecContext(ctx, `
-INSERT INTO catalog_profiles (person_id, published_image) VALUES ($1, $2::jsonb)
-ON CONFLICT (person_id) DO UPDATE SET published_image = EXCLUDED.published_image`, id, string(data)); err != nil {
-			return Profile{}, err
-		}
-		return s.Profile(ctx, id)
-	}
-
-	result, err := s.db.ExecContext(ctx, `
-UPDATE catalog_profiles SET published_image = image_candidate
-WHERE person_id = $1 AND image_candidate->>'key' = $2 AND image_candidate->>'can_publish' = 'true'`, id, approval.CandidateKey)
-	if err != nil {
-		return Profile{}, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return Profile{}, err
-	}
-	if count == 0 {
-		return Profile{}, ErrInvalid
-	}
-	return s.Profile(ctx, id)
-}
-
-func (s *Store) UnpublishProfileImage(ctx context.Context, id int64) (Profile, error) {
-	if _, err := s.db.ExecContext(ctx, "UPDATE catalog_profiles SET published_image = NULL WHERE person_id = $1", id); err != nil {
-		return Profile{}, err
 	}
 	return s.Profile(ctx, id)
 }

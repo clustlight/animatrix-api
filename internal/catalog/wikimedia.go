@@ -2,26 +2,19 @@ package catalog
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
 
-const (
-	wikidataAPI = "https://www.wikidata.org/w/api.php"
-	commonsAPI  = "https://commons.wikimedia.org/w/api.php"
-)
+const wikidataAPI = "https://www.wikidata.org/w/api.php"
 
 type WikidataCandidate struct {
 	ID          string `json:"id"`
@@ -226,7 +219,7 @@ var socialHandlePattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$
 var youtubeChannelPattern = regexp.MustCompile(`^UC[a-zA-Z0-9_-]{22}$`)
 var errWikidataMismatch = errors.New("Wikidata item type does not match the catalog entry")
 
-func (w *Wikimedia) profile(ctx context.Context, id, kind string) (map[string]string, *ProfileImage, error) {
+func (w *Wikimedia) profileLinks(ctx context.Context, id, kind string) (map[string]string, error) {
 	var result struct {
 		Entities map[string]struct {
 			Claims wikidataClaims `json:"claims"`
@@ -235,11 +228,11 @@ func (w *Wikimedia) profile(ctx context.Context, id, kind string) (map[string]st
 	if err := w.get(ctx, wikidataAPI, url.Values{
 		"action": {"wbgetentities"}, "ids": {id}, "props": {"claims"},
 	}, &result); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	claims := result.Entities[id].Claims
 	if !claims.matchesKind(kind) {
-		return nil, nil, errWikidataMismatch
+		return nil, errWikidataMismatch
 	}
 	links := make(map[string]string)
 	if website := claimString(claims["P856"], func(value string) bool { return profileURL(value, false) }); website != "" {
@@ -259,96 +252,5 @@ func (w *Wikimedia) profile(ctx context.Context, id, kind string) (map[string]st
 			links[social.key] = social.prefix + handle
 		}
 	}
-	property := "P18"
-	if kind == "studio" {
-		property = "P154"
-	}
-	filename := claimString(claims[property], func(value string) bool {
-		return len(value) <= 512 && !strings.ContainsAny(value, "|\n\r")
-	})
-	if filename == "" {
-		return links, nil, nil
-	}
-	image, err := w.commonsImage(ctx, filename)
-	return links, image, err
-}
-
-type commonsMetadata map[string]struct {
-	Value string `json:"value"`
-}
-
-var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
-
-func (m commonsMetadata) text(key string) string {
-	return strings.TrimSpace(html.UnescapeString(htmlTagPattern.ReplaceAllString(m[key].Value, "")))
-}
-
-func (w *Wikimedia) commonsImage(ctx context.Context, filename string) (*ProfileImage, error) {
-	var result struct {
-		Query struct {
-			Pages []struct {
-				ImageInfo []struct {
-					Thumbnail string          `json:"thumburl"`
-					SourceURL string          `json:"descriptionurl"`
-					SHA1      string          `json:"sha1"`
-					Metadata  commonsMetadata `json:"extmetadata"`
-				} `json:"imageinfo"`
-			} `json:"pages"`
-		} `json:"query"`
-	}
-	if err := w.get(ctx, commonsAPI, url.Values{
-		"action": {"query"}, "titles": {"File:" + filename}, "prop": {"imageinfo"},
-		"iiprop": {"url|sha1|extmetadata"}, "iiurlwidth": {"480"},
-		"iiextmetadatafilter": {"Artist|Attribution|AttributionRequired|LicenseShortName|LicenseUrl|Restrictions"},
-	}, &result); err != nil {
-		return nil, err
-	}
-	for _, page := range result.Query.Pages {
-		for _, info := range page.ImageInfo {
-			validThumbnail := wikimediaURL(info.Thumbnail, "thumb.wikimedia.org") ||
-				wikimediaURL(info.Thumbnail, "upload.wikimedia.org")
-			if !validThumbnail ||
-				!wikimediaURL(info.SourceURL, "commons.wikimedia.org") || info.SHA1 == "" {
-				continue
-			}
-			metadata := info.Metadata
-			image := &ProfileImage{
-				Provider: "commons", URL: info.Thumbnail, SourceURL: info.SourceURL,
-				Author: metadata.text("Attribution"), License: metadata.text("LicenseShortName"),
-				LicenseURL: metadata.text("LicenseUrl"), Restrictions: metadata.text("Restrictions"),
-			}
-			if image.Author == "" {
-				image.Author = metadata.text("Artist")
-			}
-			if !profileURL(image.LicenseURL, false) {
-				image.LicenseURL = ""
-			}
-			image.CanPublish = reusableCommonsLicense(image.License, image.LicenseURL, image.Author) &&
-				(!strings.EqualFold(metadata.text("AttributionRequired"), "true") || image.Author != "")
-			key := sha256.Sum256([]byte(strings.Join([]string{
-				info.SHA1, image.SourceURL, image.Author, image.License, image.LicenseURL, image.Restrictions,
-			}, "\n")))
-			image.Key = hex.EncodeToString(key[:])
-			return image, nil
-		}
-	}
-	return nil, nil
-}
-
-func wikimediaURL(value, host string) bool {
-	u, err := url.Parse(value)
-	return err == nil && profileURL(value, true) && u.Host == host
-}
-
-func reusableCommonsLicense(license, licenseURL, author string) bool {
-	switch {
-	case strings.EqualFold(license, "Public domain"), strings.HasPrefix(license, "CC0"):
-		return true
-	case strings.HasPrefix(license, "CC BY ") || strings.HasPrefix(license, "CC BY-SA "):
-		parsed, err := url.Parse(licenseURL)
-		return err == nil && parsed.Hostname() == "creativecommons.org" &&
-			strings.HasPrefix(parsed.Path, "/licenses/") && author != ""
-	default:
-		return false
-	}
+	return links, nil
 }

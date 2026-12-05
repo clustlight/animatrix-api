@@ -77,18 +77,5 @@ func catalogProfileRouter(store *catalog.Store, source *catalog.Wikimedia, subje
 		profile, err := store.QueueProfileRefresh(r.Context(), person.ID)
 		writeCatalog(w, profile, err)
 	}))
-	router.Post("/image", route(func(w http.ResponseWriter, r *http.Request, person catalog.Person) {
-		var approval catalog.ProfileImageApproval
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&approval) != nil {
-			writeCatalog(w, nil, catalog.ErrInvalid)
-			return
-		}
-		profile, err := store.ApproveProfileImage(r.Context(), person.ID, approval)
-		writeCatalog(w, profile, err)
-	}))
-	router.Delete("/image", route(func(w http.ResponseWriter, r *http.Request, person catalog.Person) {
-		profile, err := store.UnpublishProfileImage(r.Context(), person.ID)
-		writeCatalog(w, profile, err)
-	}))
 	return router
 }

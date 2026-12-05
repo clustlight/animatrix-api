@@ -294,4 +294,7 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 	t.Run("profile refresh preserves editorial decisions", func(t *testing.T) {
 		testProfileRefresh(t, ctx, store, personID)
 	})
+	t.Run("previous profile images migrate to URLs", func(t *testing.T) {
+		testProfileImageMigration(t, ctx, store, personID)
+	})
 }
