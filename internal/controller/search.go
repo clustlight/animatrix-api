@@ -248,3 +248,25 @@ func SearchSeries(ctx context.Context, client *ent.Client, query string) ([]type
 
 	return seriesRes, nil
 }
+
+func SearchSeriesByID(ctx context.Context, client *ent.Client, ids []int) ([]types.SeriesResponse, error) {
+	results := make([]types.SeriesResponse, 0, len(ids))
+	if len(ids) == 0 {
+		return results, nil
+	}
+	rows, err := client.Series.Query().Where(series.IDIn(ids...)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int]*ent.Series, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	for _, id := range ids {
+		if row := byID[id]; row != nil {
+			results = append(results, utils.BuildSeriesResponse(row, false, false))
+			delete(byID, id)
+		}
+	}
+	return results, nil
+}

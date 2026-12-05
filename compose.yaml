@@ -19,12 +19,56 @@ services:
       DATABASE_USER: ${DATABASE_USER}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD}
       DATABASE_NAME: ${DATABASE_NAME}
-      DATABASE_HOST: ${DATABASE_HOST}
-      DATABASE_PORT: ${DATABASE_PORT}
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
       OBJECT_STORAGE_URL: ${OBJECT_STORAGE_URL}
+      OPENSEARCH_URL: ${OPENSEARCH_URL-http://opensearch:9200}
+      OPENSEARCH_INDEX: ${OPENSEARCH_INDEX:-animatrix-search-v1}
+      OPENSEARCH_USERNAME: ${OPENSEARCH_USERNAME:-}
+      OPENSEARCH_PASSWORD: ${OPENSEARCH_PASSWORD:-}
     ports:
       - "8080:8080"
     depends_on:
       - db
+      - opensearch
+    networks:
+      - default
+      - search
     env_file:
       - .env
+  opensearch-plugins:
+    image: &opensearch-image opensearchproject/opensearch:${OPENSEARCH_VERSION:-3.10.1}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if ! bin/opensearch-plugin list | grep -Fxq analysis-kuromoji; then
+          bin/opensearch-plugin install --batch analysis-kuromoji
+        fi
+    volumes:
+      - opensearch-plugins:/usr/share/opensearch/plugins
+  opensearch:
+    image: *opensearch-image
+    depends_on:
+      opensearch-plugins:
+        condition: service_completed_successfully
+    environment:
+      discovery.type: single-node
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms1g -Xmx1g}
+    mem_limit: ${OPENSEARCH_MEMORY_LIMIT:-2g}
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+      - opensearch-plugins:/usr/share/opensearch/plugins:ro
+    networks:
+      - search
+
+networks:
+  search:
+    internal: true
+
+volumes:
+  opensearch-data:
+  opensearch-plugins:
+    # Install a matching set of plugins for each OpenSearch version.
+    name: ${COMPOSE_PROJECT_NAME}-opensearch-plugins-${OPENSEARCH_VERSION:-3.10.1}

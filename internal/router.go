@@ -3,12 +3,13 @@ package internal
 import (
 	"github.com/clustlight/animatrix-api/ent"
 	"github.com/clustlight/animatrix-api/internal/handler"
+	"github.com/clustlight/animatrix-api/internal/search"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
 )
 
-func NewRouter(client *ent.Client) *chi.Mux {
+func NewRouter(client *ent.Client, index *search.Index) *chi.Mux {
 	r := chi.NewRouter()
 
 	r.Use(cors.Handler(cors.Options{
@@ -47,7 +48,7 @@ func NewRouter(client *ent.Client) *chi.Mux {
 
 		api.Post("/episode/bulk", handler.BulkCreateEpisodeHandler(client))
 
-		api.Get("/search", handler.SearchHandler(client))
+		api.Get("/search", handler.SearchHandler(client, index))
 	})
 	return r
 }
