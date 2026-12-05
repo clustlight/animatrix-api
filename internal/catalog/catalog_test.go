@@ -225,10 +225,13 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 			t.Fatalf("repaired %s: %+v, %v", seasonID, meta, err)
 		}
 	}
-	for _, keyword := range []string{"", "  ", "#14)", "Studio Example)"} {
+	for _, keyword := range []string{"", "  ", "#14)"} {
 		if people, err := store.FindPeople(ctx, keyword); err != nil || len(people) != 0 {
 			t.Fatalf("find %q = %+v, %v", keyword, people, err)
 		}
+	}
+	if studios, err := store.FindStudios(ctx, "Studio Example)"); err != nil || len(studios) != 0 {
+		t.Fatalf("find malformed studio = %+v, %v", studios, err)
 	}
 	people, err := store.FindPeople(ctx, "声優A")
 	if err != nil || len(people) != 1 || people[0].Name != "声優A" {
@@ -242,4 +245,50 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 	if err := db.QueryRowContext(ctx, "SELECT description FROM seasons WHERE id = 21").Scan(&description); err != nil || description != annotatedCredits {
 		t.Fatalf("repair changed saved description: %q, %v", description, err)
 	}
+
+	t.Run("separate credit holder lookups", func(t *testing.T) {
+		const sharedName = "共通候補 両方担当"
+		credits := []Credit{
+			{Kind: "staff", Name: sharedName, Role: "監督"},
+			{Kind: "cast", Name: sharedName, Role: "出演", Character: "役A"},
+			{Kind: "studio", Name: "共通候補 制作会社", Role: "制作"},
+		}
+		for i := range 42 {
+			credits = append(credits, Credit{
+				Kind: "cast", Name: fmt.Sprintf("共通候補 %02d", i), Role: "出演", Character: "役B",
+			})
+		}
+		if _, err := store.Update(ctx, "two-fall", Changes{Credits: &credits}); err != nil {
+			t.Fatal(err)
+		}
+		studios, err := store.FindStudios(ctx, "共通候補")
+		if err != nil || len(studios) != 1 || studios[0].Kind != "studio" {
+			t.Fatalf("studio search after matching more than 40 people: %+v, %v", studios, err)
+		}
+		staff, err := store.FindStaff(ctx, "共通候補")
+		if err != nil || len(staff) != 1 || staff[0].Name != sharedName {
+			t.Fatalf("staff search: %+v, %v", staff, err)
+		}
+		people, err := store.FindPeople(ctx, sharedName)
+		if err != nil || len(people) != 1 || people[0].ID != staff[0].ID {
+			t.Fatalf("shared person identity: %+v, %v", people, err)
+		}
+		if people, err := store.FindPeople(ctx, studios[0].Name); err != nil || len(people) != 0 {
+			t.Fatalf("person search includes a studio: %+v, %v", people, err)
+		}
+		if _, err := store.Studio(ctx, staff[0].ID); err != sql.ErrNoRows {
+			t.Fatalf("studio detail with a person ID: %v", err)
+		}
+		if _, err := store.UpdateStudio(ctx, staff[0].ID, "テスト", nil); err != sql.ErrNoRows {
+			t.Fatalf("studio update with a person ID: %v", err)
+		}
+		updated, err := store.UpdateStudio(ctx, studios[0].ID, "よみ", []string{"別名A"})
+		if err != nil || updated.ID != studios[0].ID {
+			t.Fatalf("studio update: %+v, %v", updated, err)
+		}
+		legacy, err := store.Person(ctx, studios[0].ID)
+		if err != nil || legacy.ID != updated.ID || legacy.Reading != "よみ" || !slices.Equal(legacy.Aliases, []string{"別名A"}) {
+			t.Fatalf("legacy studio detail: %+v, %v", legacy, err)
+		}
+	})
 }

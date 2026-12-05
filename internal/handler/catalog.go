@@ -42,37 +42,14 @@ func NewCatalogRouter(store *catalog.Store, client *ent.Client, index *search.In
 		items, err := store.Facets(r.Context())
 		writeCatalog(w, items, err)
 	})
-	router.Get("/people", func(w http.ResponseWriter, r *http.Request) {
-		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		if !utf8.ValidString(q) || utf8.RuneCountInString(q) > 240 {
-			writeCatalog(w, nil, catalog.ErrInvalid)
-			return
-		}
-		items, err := store.FindPeople(r.Context(), q)
-		writeCatalog(w, items, err)
-	})
-	router.Get("/people/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-		if err != nil || id <= 0 {
-			writeCatalog(w, nil, catalog.ErrInvalid)
-			return
-		}
-		person, err := store.Person(r.Context(), id)
-		writeCatalog(w, person, err)
-	})
-	router.Patch("/people/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-		var input struct {
-			Reading string   `json:"reading"`
-			Aliases []string `json:"aliases"`
-		}
-		if err != nil || id <= 0 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input) != nil {
-			writeCatalog(w, nil, catalog.ErrInvalid)
-			return
-		}
-		person, err := store.UpdatePerson(r.Context(), id, input.Reading, input.Aliases)
-		writeCatalog(w, person, err)
-	})
+	router.Get("/people", findCatalogPeople(store.FindPeople))
+	router.Get("/studios", findCatalogPeople(store.FindStudios))
+	router.Get("/staff", findCatalogPeople(store.FindStaff))
+	// Previously published studio links use the people detail endpoints.
+	router.Get("/people/{id}", getCatalogPerson(store.Person))
+	router.Patch("/people/{id}", patchCatalogPerson(store.UpdatePerson))
+	router.Get("/studios/{id}", getCatalogPerson(store.Studio))
+	router.Patch("/studios/{id}", patchCatalogPerson(store.UpdateStudio))
 	router.Get("/seasons/{id}", func(w http.ResponseWriter, r *http.Request) {
 		data, err := store.Get(r.Context(), chi.URLParam(r, "id"))
 		writeCatalog(w, data, err)
@@ -99,6 +76,46 @@ func NewCatalogRouter(store *catalog.Store, client *ent.Client, index *search.In
 		writeCatalog(w, data, err)
 	})
 	return router
+}
+
+func findCatalogPeople(find func(context.Context, string) ([]catalog.Person, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		if !utf8.ValidString(q) || utf8.RuneCountInString(q) > 240 {
+			writeCatalog(w, nil, catalog.ErrInvalid)
+			return
+		}
+		items, err := find(r.Context(), q)
+		writeCatalog(w, items, err)
+	}
+}
+
+func getCatalogPerson(get func(context.Context, int64) (catalog.Person, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeCatalog(w, nil, catalog.ErrInvalid)
+			return
+		}
+		person, err := get(r.Context(), id)
+		writeCatalog(w, person, err)
+	}
+}
+
+func patchCatalogPerson(update func(context.Context, int64, string, []string) (catalog.Person, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+		var input struct {
+			Reading string   `json:"reading"`
+			Aliases []string `json:"aliases"`
+		}
+		if err != nil || id <= 0 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input) != nil {
+			writeCatalog(w, nil, catalog.ErrInvalid)
+			return
+		}
+		person, err := update(r.Context(), id, input.Reading, input.Aliases)
+		writeCatalog(w, person, err)
+	}
 }
 
 func parseCatalogIDs(values []string) ([]int64, error) {

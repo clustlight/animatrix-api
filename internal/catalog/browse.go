@@ -59,13 +59,31 @@ ORDER BY l.name, l.id`)
 }
 
 func (s *Store) Person(ctx context.Context, id int64) (Person, error) {
+	return s.personByKind(ctx, id, "")
+}
+
+func (s *Store) Studio(ctx context.Context, id int64) (Person, error) {
+	return s.personByKind(ctx, id, "studio")
+}
+
+func (s *Store) personByKind(ctx context.Context, id int64, kind string) (Person, error) {
 	var person Person
-	err := s.db.QueryRowContext(ctx, "SELECT id, kind, name, disambiguation, reading, aliases FROM catalog_people WHERE id = $1", id).
+	err := s.db.QueryRowContext(ctx, `
+SELECT id, kind, name, disambiguation, reading, aliases
+FROM catalog_people WHERE id = $1 AND ($2 = '' OR kind = $2)`, id, kind).
 		Scan(&person.ID, &person.Kind, &person.Name, &person.Disambiguation, &person.Reading, pq.Array(&person.Aliases))
 	return person, err
 }
 
 func (s *Store) UpdatePerson(ctx context.Context, id int64, reading string, aliases []string) (Person, error) {
+	return s.updatePersonByKind(ctx, id, "", reading, aliases)
+}
+
+func (s *Store) UpdateStudio(ctx context.Context, id int64, reading string, aliases []string) (Person, error) {
+	return s.updatePersonByKind(ctx, id, "studio", reading, aliases)
+}
+
+func (s *Store) updatePersonByKind(ctx context.Context, id int64, kind, reading string, aliases []string) (Person, error) {
 	reading = strings.TrimSpace(reading)
 	aliases = cleanNames(aliases)
 	keys := make([]string, 0, len(aliases)+1)
@@ -79,23 +97,37 @@ func (s *Store) UpdatePerson(ctx context.Context, id int64, reading string, alia
 	}
 	var person Person
 	err := s.db.QueryRowContext(ctx, `
-UPDATE catalog_people SET reading = $2, aliases = $3::text[], search_aliases = $4::text[] WHERE id = $1
-RETURNING id, kind, name, disambiguation, reading, aliases`, id, reading, pq.Array(aliases), pq.Array(keys)).
+UPDATE catalog_people SET reading = $2, aliases = $3::text[], search_aliases = $4::text[]
+WHERE id = $1 AND ($5 = '' OR kind = $5)
+RETURNING id, kind, name, disambiguation, reading, aliases`, id, reading, pq.Array(aliases), pq.Array(keys), kind).
 		Scan(&person.ID, &person.Kind, &person.Name, &person.Disambiguation, &person.Reading, pq.Array(&person.Aliases))
 	return person, err
 }
 
 func (s *Store) FindPeople(ctx context.Context, keyword string) ([]Person, error) {
+	return s.findCreditHolders(ctx, keyword, "person", "")
+}
+
+func (s *Store) FindStudios(ctx context.Context, keyword string) ([]Person, error) {
+	return s.findCreditHolders(ctx, keyword, "studio", "studio")
+}
+
+func (s *Store) FindStaff(ctx context.Context, keyword string) ([]Person, error) {
+	return s.findCreditHolders(ctx, keyword, "person", "staff")
+}
+
+func (s *Store) findCreditHolders(ctx context.Context, keyword, kind, creditKind string) ([]Person, error) {
 	key := search.NormalizeTitle(keyword)
 	if key == "" {
 		return []Person{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT p.id, p.kind, p.name, p.disambiguation FROM catalog_people p
-WHERE (strpos(p.name_key, $1) > 0 OR EXISTS(SELECT 1 FROM unnest(p.search_aliases) name WHERE strpos(name, $1) > 0))
-  AND EXISTS(SELECT 1 FROM catalog_credits c WHERE c.person_id = p.id)
+WHERE p.kind = $2
+  AND (strpos(p.name_key, $1) > 0 OR EXISTS(SELECT 1 FROM unnest(p.search_aliases) name WHERE strpos(name, $1) > 0))
+  AND EXISTS(SELECT 1 FROM catalog_credits c WHERE c.person_id = p.id AND ($3 = '' OR c.kind = $3))
 ORDER BY (p.name_key = $1) DESC, (strpos(p.name_key, $1) = 1) DESC, p.name, p.id LIMIT 40`,
-		key)
+		key, kind, creditKind)
 	if err != nil {
 		return nil, err
 	}

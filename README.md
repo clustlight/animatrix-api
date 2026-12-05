@@ -58,7 +58,8 @@ Animatrix API is a RESTful server for managing ABM archives.
 - `GET /v1/catalog` lists each matching series with one of its matching seasons. Use `view=season` to list all matching seasons individually. It accepts `q`, `year`, `quarter`, `format`, `source`, repeated `genre` and `tag` IDs, `person`, `role`, `sort=title_desc` and `offset`. Use the response's `next_offset` for the next page.
 - Genre selections match any selected genre. Tag selections require every selected tag. All structured criteria must match the same season. A person and role must match the same credit.
 - `GET /v1/catalog/facets` lists genres, tags and credit roles.
-- `GET /v1/catalog/people?q={name}` searches credited people and studios by name, reading or aliases. `GET /v1/catalog/people/{id}` retrieves a person or studio. `PATCH` updates their reading and aliases.
+- `GET /v1/catalog/people?q={name}` searches credited people by name, reading or aliases. `GET /v1/catalog/staff?q={name}` limits the same search to people with staff credits. `GET /v1/catalog/studios?q={name}` searches credited studios.
+- `GET /v1/catalog/people/{id}` retrieves a person, including people listed under `/staff`. `GET /v1/catalog/studios/{id}` retrieves a studio. `PATCH` on either detail path updates the reading and aliases. Existing studio IDs also work on the `/people/{id}` detail path.
 - `GET /v1/catalog/seasons/{season_id}` returns classification and credits. `PATCH` updates the supplied fields and marks them as manually managed. `POST /v1/catalog/seasons/{season_id}/import` imports from the saved description and accepts an optional linked TID and category.
 
 ### Syoboi Calendar
