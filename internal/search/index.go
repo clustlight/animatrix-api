@@ -123,6 +123,17 @@ func (doc *document) prepareTitles(suggestible bool) {
 }
 
 func (idx *Index) SeriesIDs(ctx context.Context, query string) ([]int, error) {
+	return idx.seriesIDs(ctx, query, nil)
+}
+
+func (idx *Index) RestrictedSeriesIDs(ctx context.Context, query string, eligible []int64) ([]int, error) {
+	if len(eligible) == 0 {
+		return nil, nil
+	}
+	return idx.seriesIDs(ctx, query, eligible)
+}
+
+func (idx *Index) seriesIDs(ctx context.Context, query string, eligible []int64) ([]int, error) {
 	matches := []any{map[string]any{
 		"multi_match": map[string]any{
 			"query":    norm.NFKC.String(query),
@@ -144,13 +155,17 @@ func (idx *Index) SeriesIDs(ctx context.Context, query string) ([]int, error) {
 			},
 		})
 	}
+	criteria := map[string]any{"should": matches, "minimum_should_match": 1}
+	if eligible != nil {
+		criteria["filter"] = map[string]any{"terms": map[string]any{"series_id": eligible}}
+	}
 	hits, err := idx.find(ctx, map[string]any{
 		"size":             MaxResults,
 		"track_total_hits": false,
 		"_source":          []string{"series_id"},
 		"collapse":         map[string]string{"field": "series_id"},
 		"sort":             []any{map[string]string{"_score": "desc"}, map[string]string{"series_id": "asc"}},
-		"query":            map[string]any{"bool": map[string]any{"should": matches, "minimum_should_match": 1}},
+		"query":            map[string]any{"bool": criteria},
 	})
 	if err != nil {
 		return nil, err

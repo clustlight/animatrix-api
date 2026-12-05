@@ -53,10 +53,18 @@ Animatrix API is a RESTful server for managing ABM archives.
 - `GET    /v1/search?q={query}`       - Full-text search across series, seasons, and episodes
 - `GET    /v1/search/suggestions?q={query}` - Up to eight title suggestions with OpenSearch enabled
 
+### Catalog
+- `GET /v1/catalog` lists each matching series with one of its matching seasons. Use `view=season` to list all matching seasons individually. It accepts `q`, `year`, `quarter`, `format`, `source`, repeated `genre` and `tag` IDs, `person`, `role`, `sort=title_desc` and `offset`. Use the response's `next_offset` for the next page.
+- Genre selections match any selected genre. Tag selections require every selected tag. All structured criteria must match the same season. A person and role must match the same credit.
+- `GET /v1/catalog/facets` lists genres, tags and credit roles.
+- `GET /v1/catalog/people?q={name}` searches credited people and studios by name, reading or aliases. `GET /v1/catalog/people/{id}` retrieves a person or studio. `PATCH` updates their reading and aliases.
+- `GET /v1/catalog/seasons/{season_id}` returns classification and credits. `PATCH` updates the supplied fields and marks them as manually managed. `POST /v1/catalog/seasons/{season_id}/import` imports from the saved description and accepts an optional linked TID and category.
+
 ### Syoboi Calendar
 - `GET /v1/syoboi/titles?q={keyword}` searches up to 30 titles and returns `Titles` keyed by TID.
 - `GET /v1/syoboi/titles/{tid}` returns `Titles` with the requested title's metadata and comment.
 - `GET /v1/syoboi/titles/{tid}/programs?count={episode_number}` returns `Programs` keyed by PID and `SubTitles` keyed by TID and episode number.
+- `POST /v1/syoboi/refresh` queues every linked TID for a metadata refresh. `GET /v1/syoboi/refresh` reports progress. The refresh fills missing title fields and imports explicit classifications and structured credits. It preserves manually managed catalog fields and leaves unknown classifications empty. The film category maps to the movie format. The OVA category also contains streaming releases and requires an explicit format in the description.
 
 ## Full-text search
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/clustlight/animatrix-api/internal"
+	"github.com/clustlight/animatrix-api/internal/catalog"
 	"github.com/clustlight/animatrix-api/internal/handler"
 	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/clustlight/animatrix-api/internal/utils"
@@ -16,6 +17,11 @@ import (
 func main() {
 	client, db := utils.NewDBClient()
 	defer client.Close()
+
+	store, err := catalog.Open(context.Background(), db)
+	if err != nil {
+		log.Fatalf("install catalog schema: %v", err)
+	}
 
 	var index *search.Index
 	if endpoint := os.Getenv("OPENSEARCH_URL"); endpoint != "" {
@@ -38,5 +44,5 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("server started at :8080")
-	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index, syoboi)))
+	log.Fatal(http.ListenAndServe(":8080", internal.NewRouter(client, index, syoboi, handler.NewCatalogRouter(store, client, index))))
 }

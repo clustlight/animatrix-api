@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/clustlight/animatrix-api/internal/catalog"
 	"github.com/lib/pq"
 )
 
@@ -63,10 +64,7 @@ func (h *syoboiHandler) startTitleRefresh(w http.ResponseWriter, r *http.Request
 WITH targets AS (
     SELECT ARRAY(
         SELECT DISTINCT shoboi_tid FROM seasons
-        WHERE shoboi_tid BETWEEN 1 AND 4294967295 AND (
-            NULLIF(btrim(season_title_yomi), '') IS NULL OR
-            NULLIF(btrim(season_title_en), '') IS NULL
-        )
+        WHERE shoboi_tid BETWEEN 1 AND 4294967295
         ORDER BY shoboi_tid
     ) AS tids
 )
@@ -189,9 +187,12 @@ func syoboiRefreshRetry(err error, attempts int) (time.Duration, bool) {
 }
 
 type syoboiTitleBatch struct {
-	tids []int64
-	yomi []string
-	en   []string
+	tids       []int64
+	yomi       []string
+	en         []string
+	short      []string
+	categories []int
+	comments   []string
 }
 
 func (h *syoboiHandler) fetchTitleBatch(ctx context.Context, tids []int64) (syoboiTitleBatch, error) {
@@ -209,7 +210,7 @@ func (h *syoboiHandler) fetchTitleBatch(ctx context.Context, tids []int64) (syob
 	query := url.Values{
 		"Command": {"TitleLookup"},
 		"TID":     {strings.Join(ids, ",")},
-		"Fields":  {"TID,TitleYomi,TitleEN"},
+		"Fields":  {"TID,TitleYomi,TitleEN,ShortTitle,Cat,Comment"},
 		"fmt":     {"csv"},
 	}
 	body, _, err := h.get(ctx, syoboiTitleEndpoint+"?"+query.Encode(), "text/csv")
@@ -224,7 +225,7 @@ func parseSyoboiTitles(body []byte, requested []int64) (syoboiTitleBatch, error)
 		return syoboiTitleBatch{}, errors.New("invalid Syoboi title encoding")
 	}
 	records, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\ufeff")))).ReadAll()
-	if err != nil || len(records) == 0 || !slices.Equal(records[0], []string{"TID", "TitleYomi", "TitleEN"}) {
+	if err != nil || len(records) == 0 || !slices.Equal(records[0], []string{"TID", "TitleYomi", "TitleEN", "ShortTitle", "Cat", "Comment"}) {
 		return syoboiTitleBatch{}, errors.New("invalid Syoboi title CSV")
 	}
 	var titles syoboiTitleBatch
@@ -236,6 +237,10 @@ func parseSyoboiTitles(body []byte, requested []int64) (syoboiTitleBatch, error)
 		titles.tids = append(titles.tids, tid)
 		titles.yomi = append(titles.yomi, strings.TrimSpace(record[1]))
 		titles.en = append(titles.en, strings.TrimSpace(record[2]))
+		titles.short = append(titles.short, strings.TrimSpace(record[3]))
+		category, _ := strconv.Atoi(strings.TrimSpace(record[4]))
+		titles.categories = append(titles.categories, category)
+		titles.comments = append(titles.comments, record[5])
 	}
 	return titles, nil
 }
@@ -244,20 +249,48 @@ func (titles syoboiTitleBatch) fillSeasons(ctx context.Context, tx *sql.Tx) (int
 	if len(titles.tids) == 0 {
 		return 0, nil
 	}
+	if err := catalog.LockWrites(ctx, tx); err != nil {
+		return 0, err
+	}
 	// Apply the blank-field check in the write itself so concurrent manual edits take precedence.
-	result, err := tx.ExecContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 UPDATE seasons
 SET season_title_yomi = CASE WHEN titles.yomi <> '' AND NULLIF(btrim(season_title_yomi), '') IS NULL
                              THEN titles.yomi ELSE season_title_yomi END,
     season_title_en = CASE WHEN titles.en <> '' AND NULLIF(btrim(season_title_en), '') IS NULL
-                           THEN titles.en ELSE season_title_en END
-FROM unnest($1::bigint[], $2::text[], $3::text[]) AS titles(tid, yomi, en)
+                           THEN titles.en ELSE season_title_en END,
+    season_short_title = CASE WHEN titles.short <> '' AND NULLIF(btrim(season_short_title), '') IS NULL
+                             THEN titles.short ELSE season_short_title END
+FROM unnest($1::bigint[], $2::text[], $3::text[], $4::text[]) AS titles(tid, yomi, en, short)
 WHERE shoboi_tid = titles.tid AND (
     (titles.yomi <> '' AND NULLIF(btrim(season_title_yomi), '') IS NULL) OR
-    (titles.en <> '' AND NULLIF(btrim(season_title_en), '') IS NULL)
-)`, pq.Array(titles.tids), pq.Array(titles.yomi), pq.Array(titles.en))
+    (titles.en <> '' AND NULLIF(btrim(season_title_en), '') IS NULL) OR
+    (titles.short <> '' AND NULLIF(btrim(season_short_title), '') IS NULL)
+) RETURNING seasons.id`, pq.Array(titles.tids), pq.Array(titles.yomi), pq.Array(titles.en), pq.Array(titles.short))
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	defer rows.Close()
+	updated := make(map[int64]struct{})
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		updated[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+	for i, tid := range titles.tids {
+		ids, err := catalog.FillSyoboi(ctx, tx, tid, titles.categories[i], titles.comments[i])
+		if err != nil {
+			return 0, err
+		}
+		for _, id := range ids {
+			updated[id] = struct{}{}
+		}
+	}
+	return int64(len(updated)), nil
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/go-chi/cors"
 )
 
-func NewRouter(client *ent.Client, index *search.Index, syoboi http.Handler) *chi.Mux {
+func NewRouter(client *ent.Client, index *search.Index, syoboi http.Handler, catalogHandlers ...http.Handler) *chi.Mux {
 	r := chi.NewRouter()
 
 	r.Use(cors.Handler(cors.Options{
@@ -53,6 +53,9 @@ func NewRouter(client *ent.Client, index *search.Index, syoboi http.Handler) *ch
 		api.Get("/search", handler.SearchHandler(client, index))
 		api.Get("/search/suggestions", handler.SearchSuggestionsHandler(client, index))
 		api.Mount("/syoboi", syoboi)
+		if len(catalogHandlers) != 0 {
+			api.Mount("/catalog", catalogHandlers[0])
+		}
 	})
 	return r
 }
