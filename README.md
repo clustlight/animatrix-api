@@ -23,6 +23,9 @@ Animatrix API is a RESTful server for managing ABM archives.
 ```
 
 ## API Endpoints
+### Home
+- `GET /v1/home` returns the current Japanese broadcast quarter, a recent episode per series, and a weekly selection from an earlier year in the same quarter.
+
 
 ### Series
 - `GET    /v1/series`                 - List all series

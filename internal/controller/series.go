@@ -172,15 +172,19 @@ func cleanAliases(values []string) []string {
 	return aliases
 }
 
-func GetRecentlyUpdatedSeries(ctx context.Context, client *ent.Client) ([]types.SeriesResponse, error) {
-	episodes, err := client.Episode.
+func recentEpisodes(ctx context.Context, client *ent.Client) ([]*ent.Episode, error) {
+	return client.Episode.
 		Query().
-		Order(ent.Desc(episode.FieldTimestamp)).
+		Order(ent.Desc(episode.FieldTimestamp, episode.FieldID)).
 		WithSeason(func(sq *ent.SeasonQuery) {
 			sq.WithSeries()
 		}).
 		Limit(30).
 		All(ctx)
+}
+
+func GetRecentlyUpdatedSeries(ctx context.Context, client *ent.Client) ([]types.SeriesResponse, error) {
+	episodes, err := recentEpisodes(ctx, client)
 	if err != nil {
 		return nil, err
 	}

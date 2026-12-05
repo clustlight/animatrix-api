@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/clustlight/animatrix-api/internal/search"
 )
@@ -54,10 +55,21 @@ func splitCatalogLabels(value string) []string {
 	}))
 }
 
-func splitCreditNames(value string) []string {
-	var names strings.Builder
+func splitCreditNames(value string, readLinks bool) []string {
+	var names []string
+	var name strings.Builder
 	depth := 0
-	for _, r := range value {
+	for value != "" {
+		if readLinks && depth == 0 && strings.HasPrefix(value, "[[") {
+			if label, rest, ok := strings.Cut(value[2:], "]]"); ok {
+				// A linked name can contain a comma or parentheses that are part of the name.
+				name.WriteString(label)
+				value = rest
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(value)
+		value = value[size:]
 		switch r {
 		case '(', '（':
 			depth++
@@ -68,11 +80,22 @@ func splitCreditNames(value string) []string {
 				continue
 			}
 		}
-		if depth == 0 {
-			names.WriteRune(r)
+		if depth != 0 {
+			continue
 		}
+		if r == '、' {
+			names = append(names, name.String())
+			name.Reset()
+			continue
+		}
+		name.WriteRune(r)
 	}
-	return splitCreditList(names.String())
+	// A trailing ideographic comma can also be part of a credited name.
+	if strings.TrimSpace(name.String()) == "" && len(names) != 0 {
+		names[len(names)-1] += "、"
+		return cleanNames(names)
+	}
+	return cleanNames(append(names, name.String()))
 }
 
 func splitCreditList(value string) []string {
@@ -86,14 +109,25 @@ func splitCreditList(value string) []string {
 }
 
 func parseSyoboi(category int, description string) Changes {
-	return parseSyoboiDescription(category, description, false)
+	return parseSyoboiDescription(category, description, linkedCreditNames)
 }
 
-func parseSyoboiDescription(category int, description string, legacyCredits bool) Changes {
-	creditNames := splitCreditNames
-	if legacyCredits {
-		creditNames = splitCreditList
+type syoboiCreditFormat uint8
+
+const (
+	legacyCreditNames syoboiCreditFormat = iota
+	creditNamesWithoutNotes
+	linkedCreditNames
+)
+
+func (format syoboiCreditFormat) names(value string) []string {
+	if format == legacyCreditNames {
+		return splitCreditList(value)
 	}
+	return splitCreditNames(value, format == linkedCreditNames)
+}
+
+func parseSyoboiDescription(category int, description string, creditFormat syoboiCreditFormat) Changes {
 	var changes Changes
 	var genres, tags []string
 	var credits []Credit
@@ -152,7 +186,7 @@ func parseSyoboiDescription(category int, description string, legacyCredits bool
 				continue
 			}
 		}
-		for _, name := range creditNames(value) {
+		for _, name := range creditFormat.names(value) {
 			switch section {
 			case "キャスト":
 				credits = append(credits, Credit{Kind: "cast", Name: name, Role: "出演", Character: role})
@@ -163,7 +197,7 @@ func parseSyoboiDescription(category int, description string, legacyCredits bool
 						continue
 					}
 					kind := "staff"
-					if r == "制作" && !legacyCredits ||
+					if r == "制作" && creditFormat != legacyCreditNames ||
 						slices.Contains([]string{"アニメーション制作", "アニメ制作", "制作会社", "アニメーション制作協力", "制作協力", "製作"}, r) {
 						kind = "studio"
 					}

@@ -10,9 +10,16 @@ import (
 )
 
 func repairSyoboiCredits(ctx context.Context, tx *sql.Tx) error {
+	if err := repairSyoboiCreditNames(ctx, tx, "syoboi_credit_names_v1", legacyCreditNames, creditNamesWithoutNotes); err != nil {
+		return err
+	}
+	return repairSyoboiCreditNames(ctx, tx, "syoboi_credit_links_v1", creditNamesWithoutNotes, linkedCreditNames)
+}
+
+func repairSyoboiCreditNames(ctx context.Context, tx *sql.Tx, migration string, before, after syoboiCreditFormat) error {
 	marker, err := tx.ExecContext(ctx, `
-INSERT INTO catalog_migrations (name) VALUES ('syoboi_credit_names_v1')
-ON CONFLICT DO NOTHING`)
+INSERT INTO catalog_migrations (name) VALUES ($1)
+ON CONFLICT DO NOTHING`, migration)
 	if err != nil {
 		return err
 	}
@@ -26,12 +33,19 @@ ON CONFLICT DO NOTHING`)
 	rows, err := tx.QueryContext(ctx, `
 SELECT s.id, s.description, ARRAY(
     SELECT DISTINCT p.id FROM catalog_credits c JOIN catalog_people p ON p.id = c.person_id
-    WHERE c.season_id = s.id AND (p.reading <> '' OR cardinality(p.aliases) > 0 OR p.disambiguation <> '')
+    LEFT JOIN catalog_profiles profile ON profile.person_id = p.id
+    WHERE c.season_id = s.id AND (
+        p.reading <> '' OR cardinality(p.aliases) > 0 OR p.disambiguation <> '' OR
+        profile.wikidata_id <> '' OR profile.image_url <> '' OR profile.manual_links <> '{}'::jsonb
+    )
 )
 FROM seasons s LEFT JOIN catalog_seasons m ON m.season_id = s.id
 WHERE NOT COALESCE(m.credits_manual, false)
   AND (s.description LIKE '%*スタッフ%' OR s.description LIKE '%*キャスト%')
-ORDER BY s.id FOR UPDATE OF s`)
+  AND (NOT $1 OR EXISTS (
+      SELECT 1 FROM catalog_credits c WHERE c.season_id = s.id AND c.name LIKE '%[[%'
+  ))
+ORDER BY s.id FOR UPDATE OF s`, after == linkedCreditNames)
 	if err != nil {
 		return err
 	}
@@ -58,8 +72,8 @@ ORDER BY s.id FOR UPDATE OF s`)
 		if err != nil {
 			return err
 		}
-		legacy := parseSyoboiDescription(0, season.description, true)
-		parsed := parseSyoboi(0, season.description)
+		legacy := parseSyoboiDescription(0, season.description, before)
+		parsed := parseSyoboiDescription(0, season.description, after)
 		var previous, corrected []Credit
 		if legacy.Credits != nil {
 			previous = *legacy.Credits

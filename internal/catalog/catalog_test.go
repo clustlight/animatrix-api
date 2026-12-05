@@ -60,6 +60,26 @@ func TestParseSyoboiIgnoresCreditNotes(t *testing.T) {
 	}
 }
 
+const linkedSyoboiCredits = `*スタッフ
+:アニメーション制作:ブレインズ・ベース
+:製作:[[やはりこの製作委員会はまちがっている。]]、TBS
+*キャスト
+:役A:[[声優 A（別名）、B]]、声優C(#2)`
+
+func TestParseSyoboiKeepsLinkedCreditNamesTogether(t *testing.T) {
+	got := parseSyoboi(0, linkedSyoboiCredits)
+	want := []Credit{
+		{Kind: "studio", Role: "アニメーション制作", Name: "ブレインズ・ベース"},
+		{Kind: "studio", Role: "製作", Name: "やはりこの製作委員会はまちがっている。"},
+		{Kind: "studio", Role: "製作", Name: "TBS"},
+		{Kind: "cast", Role: "出演", Character: "役A", Name: "声優 A（別名）、B"},
+		{Kind: "cast", Role: "出演", Character: "役A", Name: "声優C"},
+	}
+	if got.Credits == nil || !slices.Equal(*got.Credits, want) {
+		t.Fatalf("credits = %v, want %v", got.Credits, want)
+	}
+}
+
 func TestCatalogFiltersUseOneSeasonAndResolvePeople(t *testing.T) {
 	conn := os.Getenv("ANIMATRIX_TEST_DATABASE_URL")
 	if conn == "" {
@@ -200,7 +220,7 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 	if _, err := db.ExecContext(ctx, "DELETE FROM catalog_migrations WHERE name = 'syoboi_credit_names_v1'"); err != nil {
 		t.Fatal(err)
 	}
-	legacy := parseSyoboiDescription(0, annotatedCredits, true)
+	legacy := parseSyoboiDescription(0, annotatedCredits, legacyCreditNames)
 	tx, err = db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -326,6 +346,52 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 		metadata, err = store.Get(ctx, "two-summer")
 		if err != nil || len(metadata.CreditImages) != 1 || metadata.CreditImages[studioID] != studioURL {
 			t.Fatalf("season after clearing a profile image: %+v, %v", metadata, err)
+		}
+	})
+	t.Run("linked name migration preserves manual credits and existing correct links", func(t *testing.T) {
+		if _, err := db.ExecContext(ctx, `
+INSERT INTO seasons VALUES (31, 'links-auto', 2, 'Links auto', 4, 2025, 1, 301, $1),
+ (32, 'links-manual', 2, 'Links manual', 5, 2025, 4, 302, $1)`, linkedSyoboiCredits); err != nil {
+			t.Fatal(err)
+		}
+		legacy := parseSyoboiDescription(0, linkedSyoboiCredits, creditNamesWithoutNotes)
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := updateFields(ctx, tx, 31, Changes{Credits: legacy.Credits}, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM catalog_migrations WHERE name = 'syoboi_credit_links_v1'"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		manual, err := store.Update(ctx, "links-manual", Changes{Credits: legacy.Credits})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := store.Get(ctx, "links-auto")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := Open(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+		}
+		after, err := store.Get(ctx, "links-auto")
+		want := *parseSyoboi(0, linkedSyoboiCredits).Credits
+		if err != nil || !equalCredits(after.Credits, want) ||
+			after.Credits[0].PersonID != before.Credits[0].PersonID ||
+			after.Credits[2].PersonID != before.Credits[2].PersonID {
+			t.Fatalf("repaired credits: %+v, %v", after, err)
+		}
+		preserved, err := store.Get(ctx, "links-manual")
+		if err != nil || !slices.Equal(preserved.Credits, manual.Credits) {
+			t.Fatalf("manual credits: %+v, %v", preserved, err)
 		}
 	})
 }
