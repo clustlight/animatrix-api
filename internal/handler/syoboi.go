@@ -47,7 +47,7 @@ type syoboiCacheEntry struct {
 func NewSyoboiRouter(ctx context.Context, db *sql.DB) (http.Handler, error) {
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if _, err := db.ExecContext(setup, syoboiRefreshSchema); err != nil {
+	if _, err := db.ExecContext(setup, syoboiRefreshSchema+";"+syoboiRequestSchema); err != nil {
 		return nil, fmt.Errorf("create Syoboi refresh table: %w", err)
 	}
 	client := &http.Client{
@@ -87,7 +87,7 @@ func (h *syoboiHandler) searchTitles(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "query parameter 'q' is required", http.StatusBadRequest)
 		return
 	}
-	h.fetch(w, r, url.Values{"Req": {"TitleSearch"}, "Search": {query}, "Limit": {"30"}}, "Titles")
+	h.fetch(w, r, "title_search", url.Values{"Req": {"TitleSearch"}, "Search": {query}, "Limit": {"30"}}, "Titles")
 }
 
 func (h *syoboiHandler) getTitle(w http.ResponseWriter, r *http.Request) {
@@ -96,17 +96,21 @@ func (h *syoboiHandler) getTitle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "'tid' must be a positive integer", http.StatusBadRequest)
 		return
 	}
-	h.fetch(w, r, url.Values{"Req": {"TitleFull"}, "TID": {tid}}, "Titles")
+	h.fetch(w, r, "title_detail", url.Values{"Req": {"TitleFull"}, "TID": {tid}}, "Titles")
 }
 
 func (h *syoboiHandler) getPrograms(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("counts") {
+		h.getProgramBatch(w, r)
+		return
+	}
 	tid := positiveID(chi.URLParam(r, "tid"))
 	count := positiveID(r.URL.Query().Get("count"))
 	if tid == "" || count == "" {
 		http.Error(w, "'tid' and 'count' must be positive integers", http.StatusBadRequest)
 		return
 	}
-	h.fetch(w, r, url.Values{
+	h.fetch(w, r, "program_detail", url.Values{
 		"Req": {"ProgramByCount,SubTitles"}, "TID": {tid}, "Count": {count},
 	}, "Programs", "SubTitles")
 }
@@ -119,74 +123,67 @@ func positiveID(value string) string {
 	return strconv.FormatUint(n, 10)
 }
 
-func (h *syoboiHandler) fetch(w http.ResponseWriter, r *http.Request, query url.Values, field string, optionalFields ...string) {
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+func syoboiLookupContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(r.Context(), 12*time.Second)
+}
+
+func (h *syoboiHandler) fetch(w http.ResponseWriter, r *http.Request, operation string, query url.Values, field string, optionalFields ...string) {
+	ctx, cancel := syoboiLookupContext(r)
 	defer cancel()
-	body, err := h.lookup(ctx, query.Encode(), field, optionalFields)
+	body, err := h.request(ctx, operation, syoboiEndpoint+"?"+query.Encode(), "application/json", nil, func(body []byte) ([]byte, error) {
+		var data map[string]json.RawMessage
+		if json.Unmarshal(body, &data) != nil || data[field] == nil {
+			return nil, errors.New("invalid Syoboi response")
+		}
+		result := map[string]json.RawMessage{field: data[field]}
+		for _, optionalField := range optionalFields {
+			result[optionalField] = data[optionalField]
+		}
+		return json.Marshal(result)
+	})
 	if err != nil {
-		var responseErr *syoboiStatusError
-		if errors.As(err, &responseErr) {
-			switch responseErr.status {
-			case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-				setSyoboiRetryAfter(w, responseErr.retryAfter)
-				w.Header().Set("Cache-Control", "no-store")
-				http.Error(w, "Syoboi temporarily unavailable", responseErr.status)
-				return
-			case http.StatusGatewayTimeout:
-				http.Error(w, "Syoboi request timed out", http.StatusGatewayTimeout)
-				return
-			}
-		}
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			http.Error(w, "Syoboi request timed out", http.StatusGatewayTimeout)
-			return
-		}
-		http.Error(w, "failed to fetch data from Syoboi", http.StatusBadGateway)
+		writeSyoboiLookupError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(body)
 }
 
+func syoboiHTTPStatus(err error) int {
+	var responseErr *syoboiStatusError
+	if errors.As(err, &responseErr) {
+		switch responseErr.status {
+		case http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return responseErr.status
+		}
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return http.StatusGatewayTimeout
+	}
+	return http.StatusBadGateway
+}
+
+func writeSyoboiLookupError(w http.ResponseWriter, err error) {
+	status := syoboiHTTPStatus(err)
+	switch status {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		var delayed *syoboiStatusError
+		if errors.As(err, &delayed) {
+			setSyoboiRetryAfter(w, delayed.retryAfter)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "Syoboi temporarily unavailable", status)
+	case http.StatusGatewayTimeout:
+		http.Error(w, "Syoboi request timed out", status)
+	default:
+		http.Error(w, "failed to fetch data from Syoboi", status)
+	}
+}
+
 func setSyoboiRetryAfter(w http.ResponseWriter, delay time.Duration) {
 	seconds := 1 + max(0, (delay-1)/time.Second)
 	w.Header().Set("Retry-After", strconv.FormatInt(int64(seconds), 10))
-}
-
-func (h *syoboiHandler) lookup(ctx context.Context, query, field string, optionalFields []string) ([]byte, error) {
-	if body := h.cached(query); body != nil {
-		return body, nil
-	}
-	if err := h.acquireUpstream(ctx); err != nil {
-		return nil, err
-	}
-	defer h.releaseUpstream()
-	// A request that finished while we were waiting may have populated the cache.
-	if body := h.cached(query); body != nil {
-		return body, nil
-	}
-	if err := h.waitForUpstream(ctx); err != nil {
-		return nil, err
-	}
-	body, headers, err := h.get(ctx, syoboiEndpoint+"?"+query, "application/json")
-	if err != nil {
-		return nil, err
-	}
-	var data map[string]json.RawMessage
-	if json.Unmarshal(body, &data) != nil || data[field] == nil {
-		return nil, errors.New("invalid Syoboi response")
-	}
-	result := map[string]json.RawMessage{field: data[field]}
-	for _, optionalField := range optionalFields {
-		result[optionalField] = data[optionalField]
-	}
-	body, err = json.Marshal(result)
-	if err != nil {
-		return nil, err
-	}
-	h.remember(query, body, syoboiCacheExpiry(headers))
-	return body, nil
 }
 
 func (h *syoboiHandler) acquireUpstream(ctx context.Context) error {
@@ -202,22 +199,6 @@ func (h *syoboiHandler) releaseUpstream() {
 	<-h.upstream
 }
 
-func (h *syoboiHandler) waitForUpstream(ctx context.Context) error {
-	if delay := time.Until(h.nextRequest); delay > 0 {
-		if h.backoffCode != 0 {
-			return &syoboiStatusError{status: h.backoffCode, retryAfter: delay, deferred: true}
-		}
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return nil
-}
-
 type syoboiStatusError struct {
 	status     int
 	retryAfter time.Duration
@@ -228,6 +209,8 @@ func (err *syoboiStatusError) Error() string {
 	return fmt.Sprintf("unexpected Syoboi status: %d", err.status)
 }
 
+var errSyoboiResponseTooLarge = errors.New("Syoboi response is too large")
+
 func (h *syoboiHandler) get(ctx context.Context, endpoint, accept string) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -236,21 +219,15 @@ func (h *syoboiHandler) get(ctx context.Context, endpoint, accept string) ([]byt
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", syoboiUserAgent)
 
-	delay := syoboiRequestGap
-	backoffCode := 0
-	defer func() {
-		h.nextRequest = time.Now().Add(delay)
-		h.backoffCode = backoffCode
-	}()
 	resp, err := h.client.Do(req)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		var delay time.Duration
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 			delay = syoboiRetryDelay(resp.Header.Get("Retry-After"))
-			backoffCode = resp.StatusCode
 		}
 		return nil, nil, &syoboiStatusError{status: resp.StatusCode, retryAfter: delay}
 	}
@@ -260,7 +237,7 @@ func (h *syoboiHandler) get(ctx context.Context, endpoint, accept string) ([]byt
 		return nil, nil, err
 	}
 	if len(body) > syoboiResponseLimit {
-		return nil, nil, errors.New("Syoboi response is too large")
+		return nil, nil, errSyoboiResponseTooLarge
 	}
 	return body, resp.Header, nil
 }

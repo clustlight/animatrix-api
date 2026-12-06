@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"log"
@@ -34,7 +35,14 @@ CREATE TABLE IF NOT EXISTS animatrix_syoboi_refresh (
 );
 ALTER TABLE animatrix_syoboi_refresh
     ADD COLUMN IF NOT EXISTS job_id bigint NOT NULL DEFAULT 1,
-    ADD COLUMN IF NOT EXISTS next_start_at timestamptz`
+    ADD COLUMN IF NOT EXISTS next_start_at timestamptz,
+    ADD COLUMN IF NOT EXISTS last_completed_at timestamptz,
+    ADD COLUMN IF NOT EXISTS snapshot_at timestamptz,
+    ADD COLUMN IF NOT EXISTS discovering boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS animatrix_syoboi_synced_seasons (
+    season_id bigint PRIMARY KEY REFERENCES seasons(id) ON DELETE CASCADE,
+    tid bigint NOT NULL
+);`
 
 const (
 	syoboiRefreshCooldown = 10 * time.Minute
@@ -44,6 +52,7 @@ const (
 )
 
 type syoboiRefreshStatus struct {
+	Discovering    bool       `json:"discovering,omitempty"`
 	JobID          int64      `json:"job_id,omitempty"`
 	Status         string     `json:"status"`
 	Total          int        `json:"total"`
@@ -57,11 +66,12 @@ func (h *syoboiHandler) titleRefreshStatus(ctx context.Context) (syoboiRefreshSt
 	status := syoboiRefreshStatus{Status: "idle"}
 	err := h.db.QueryRowContext(ctx, `
 SELECT job_id, status, total, total - cardinality(pending_tids), updated_seasons,
+       status = 'running' AND discovering,
        CASE WHEN status IN ('running', 'failed') AND next_run_at > now() THEN next_run_at END,
        CASE WHEN next_start_at > now() THEN next_start_at END
 FROM animatrix_syoboi_refresh`).Scan(
 		&status.JobID, &status.Status, &status.Total, &status.Processed, &status.UpdatedSeasons,
-		&status.NextRunAt, &status.NextStartAt)
+		&status.Discovering, &status.NextRunAt, &status.NextStartAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -111,9 +121,9 @@ WITH targets AS (
         ORDER BY shoboi_tid
     ) AS tids
 )
-INSERT INTO animatrix_syoboi_refresh AS job (singleton, status, pending_tids, total, next_start_at)
+INSERT INTO animatrix_syoboi_refresh AS job (singleton, status, pending_tids, total, next_start_at, snapshot_at)
 SELECT true, CASE WHEN cardinality(tids) = 0 THEN 'completed' ELSE 'running' END, tids, cardinality(tids),
-       clock_timestamp() + $1 * interval '1 second'
+       clock_timestamp() + $1 * interval '1 second', clock_timestamp()
 FROM targets
 ON CONFLICT (singleton) DO UPDATE SET
     status = CASE WHEN job.status = 'failed' THEN 'running' ELSE EXCLUDED.status END,
@@ -121,6 +131,9 @@ ON CONFLICT (singleton) DO UPDATE SET
     total = CASE WHEN job.status = 'failed' THEN job.total ELSE EXCLUDED.total END,
     updated_seasons = CASE WHEN job.status = 'failed' THEN job.updated_seasons ELSE 0 END,
     attempts = 0,
+    snapshot_at = CASE WHEN job.status = 'failed' THEN COALESCE(job.snapshot_at, clock_timestamp()) ELSE clock_timestamp() END,
+    discovering = CASE WHEN job.status = 'failed' THEN job.discovering
+                       ELSE job.last_completed_at IS NOT NULL AND EXCLUDED.total > 0 END,
     job_id = job.job_id + 1,
     next_run_at = GREATEST(job.next_run_at, now()),
     next_start_at = clock_timestamp() + $1 * interval '1 second'
@@ -196,10 +209,12 @@ func (h *syoboiHandler) refreshTitleBatch(ctx context.Context) error {
 	var jobID int64
 	var tids pq.Int64Array
 	var attempts int
+	var discovering bool
+	var lastCompleted sql.NullTime
 	// Serialize workers across replicas without locking the job row during the upstream request.
 	err = tx.QueryRowContext(ctx, `
-SELECT job_id, pending_tids[1:$1], attempts FROM animatrix_syoboi_refresh
-WHERE status = 'running' AND next_run_at <= now()`, syoboiBatchSize).Scan(&jobID, &tids, &attempts)
+SELECT job_id, pending_tids[1:$1], attempts, discovering, last_completed_at FROM animatrix_syoboi_refresh
+WHERE status = 'running' AND next_run_at <= now()`, syoboiBatchSize).Scan(&jobID, &tids, &attempts, &discovering, &lastCompleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -207,7 +222,25 @@ WHERE status = 'running' AND next_run_at <= now()`, syoboiBatchSize).Scan(&jobID
 		return err
 	}
 
-	metadata, fetchErr := h.fetchTitleBatch(ctx, tx, jobID, tids)
+	before := func(ctx context.Context) error {
+		var active bool
+		if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (SELECT 1 FROM animatrix_syoboi_refresh WHERE job_id = $1 AND status = 'running')`, jobID).Scan(&active); err != nil {
+			return err
+		}
+		if !active {
+			return context.Canceled
+		}
+		return nil
+	}
+	var changed []int64
+	var metadata syoboiTitleBatch
+	var fetchErr error
+	if discovering {
+		changed, fetchErr = h.fetchChangedTitles(ctx, lastCompleted.Time, before)
+	} else {
+		metadata, fetchErr = h.fetchTitleBatch(ctx, tids, before)
+	}
 	// Cancel and start can update the job while fetching. Only the same active job may apply data.
 	var currentStatus string
 	err = tx.QueryRowContext(ctx, `
@@ -219,45 +252,65 @@ SELECT status FROM animatrix_syoboi_refresh WHERE job_id = $1 FOR UPDATE`, jobID
 		return err
 	}
 	if currentStatus != "running" {
-		var responseErr *syoboiStatusError
-		if errors.As(fetchErr, &responseErr) &&
-			(responseErr.status == http.StatusTooManyRequests || responseErr.status == http.StatusServiceUnavailable) {
-			// Honor a retry delay learned just as the user canceled.
-			_, err := tx.ExecContext(ctx, `
-UPDATE animatrix_syoboi_refresh
-SET next_run_at = GREATEST(next_run_at, clock_timestamp() + $2 * interval '1 second')
-WHERE job_id = $1`, jobID, responseErr.retryAfter.Seconds())
-			if err != nil {
-				return err
-			}
-			return tx.Commit()
-		}
 		return nil
 	}
 	if fetchErr != nil {
 		delay, retry := syoboiRefreshRetry(fetchErr, attempts)
-		addAttempt := 1
-		var responseErr *syoboiStatusError
-		if errors.As(fetchErr, &responseErr) && responseErr.deferred {
-			// An interactive lookup already learned the upstream retry time.
-			addAttempt = 0
-		} else {
-			log.Printf("fetch Syoboi title metadata (attempt %d): %v", attempts+1, fetchErr)
+		return deferTitleRefresh(ctx, tx, fetchErr, delay, retry, attempts)
+	}
+
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT apply_syoboi_refresh"); err != nil {
+		return err
+	}
+	var applyErr error
+	if discovering {
+		applyErr = limitTitleRefreshToChanges(ctx, tx, changed)
+	} else {
+		applyErr = applyTitleRefreshBatch(ctx, tx, metadata, tids)
+	}
+	if applyErr != nil {
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT apply_syoboi_refresh"); err != nil {
+			return errors.Join(applyErr, err)
 		}
-		status := "failed"
-		if retry && (addAttempt == 0 || attempts < 2) {
-			status = "running"
-		}
-		_, err := tx.ExecContext(ctx, `
+		return deferTitleRefresh(ctx, tx, applyErr, time.Duration(15<<min(attempts, 2))*time.Second, true, attempts)
+	}
+	return tx.Commit()
+}
+
+func deferTitleRefresh(ctx context.Context, tx *sql.Tx, cause error, delay time.Duration, retry bool, attempts int) error {
+	addAttempt := 1
+	var responseErr *syoboiStatusError
+	if errors.As(cause, &responseErr) && responseErr.deferred {
+		addAttempt = 0
+	} else {
+		log.Printf("Syoboi title refresh (attempt %d): %v", attempts+1, cause)
+	}
+	status := "failed"
+	if retry && (addAttempt == 0 || attempts < 2) {
+		status = "running"
+	}
+	_, err := tx.ExecContext(ctx, `
 UPDATE animatrix_syoboi_refresh
 SET status = $1, attempts = attempts + $3,
     next_run_at = clock_timestamp() + $2 * interval '1 second'`, status, delay.Seconds(), addAttempt)
-		if err != nil {
-			return err
-		}
-		return tx.Commit()
+	if err != nil {
+		return err
 	}
+	return tx.Commit()
+}
 
+func applyTitleRefreshBatch(ctx context.Context, tx *sql.Tx, metadata syoboiTitleBatch, tids []int64) error {
+	if err := catalog.LockWrites(ctx, tx); err != nil {
+		return err
+	}
+	// Record the link before applying so any concurrently linked season is still eligible next time.
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO animatrix_syoboi_synced_seasons (season_id, tid)
+SELECT id, shoboi_tid FROM seasons WHERE shoboi_tid = ANY($1)
+ON CONFLICT (season_id) DO UPDATE SET tid = EXCLUDED.tid
+WHERE animatrix_syoboi_synced_seasons.tid <> EXCLUDED.tid`, pq.Array(tids)); err != nil {
+		return err
+	}
 	updated, err := metadata.fillSeasons(ctx, tx)
 	if err != nil {
 		return err
@@ -267,11 +320,10 @@ UPDATE animatrix_syoboi_refresh
 SET status = CASE WHEN cardinality(pending_tids) <= $1 THEN 'completed' ELSE 'running' END,
     pending_tids = pending_tids[($1 + 1):],
     updated_seasons = updated_seasons + $2, attempts = 0,
+    last_completed_at = CASE WHEN cardinality(pending_tids) <= $1
+                             THEN COALESCE(snapshot_at, last_completed_at) ELSE last_completed_at END,
     next_run_at = clock_timestamp() + $3 * interval '1 second'`, len(tids), updated, syoboiBatchInterval.Seconds())
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 func syoboiRefreshRetry(err error, attempts int) (time.Duration, bool) {
@@ -296,37 +348,87 @@ type syoboiTitleBatch struct {
 	comments   []string
 }
 
-func (h *syoboiHandler) fetchTitleBatch(ctx context.Context, tx *sql.Tx, jobID int64, tids []int64) (syoboiTitleBatch, error) {
-	if err := h.acquireUpstream(ctx); err != nil {
-		return syoboiTitleBatch{}, err
-	}
-	defer h.releaseUpstream()
-	if err := h.waitForUpstream(ctx); err != nil {
-		return syoboiTitleBatch{}, err
-	}
-	var active bool
-	if err := tx.QueryRowContext(ctx, `
-SELECT EXISTS (SELECT 1 FROM animatrix_syoboi_refresh WHERE job_id = $1 AND status = 'running')`, jobID).Scan(&active); err != nil {
-		return syoboiTitleBatch{}, err
-	}
-	if !active {
-		return syoboiTitleBatch{}, context.Canceled
-	}
-	ids := make([]string, len(tids))
-	for i, tid := range tids {
-		ids[i] = strconv.FormatInt(tid, 10)
-	}
+func (h *syoboiHandler) fetchTitleBatch(ctx context.Context, tids []int64, before func(context.Context) error) (syoboiTitleBatch, error) {
 	query := url.Values{
 		"Command": {"TitleLookup"},
-		"TID":     {strings.Join(ids, ",")},
+		"TID":     {syoboiIDs(tids)},
 		"Fields":  {"TID,TitleYomi,TitleEN,ShortTitle,Cat,Comment"},
 		"fmt":     {"csv"},
 	}
-	body, _, err := h.get(ctx, syoboiTitleEndpoint+"?"+query.Encode(), "text/csv")
+	body, err := h.request(ctx, "refresh_titles", syoboiTitleEndpoint+"?"+query.Encode(), "text/csv", before, nil)
 	if err != nil {
 		return syoboiTitleBatch{}, err
 	}
 	return parseSyoboiTitles(body, tids)
+}
+
+func (h *syoboiHandler) fetchChangedTitles(ctx context.Context, since time.Time, before func(context.Context) error) ([]int64, error) {
+	// Overlap the lower bound in case the source clock or timestamp precision differs.
+	lastUpdate := since.Add(-time.Minute).In(syoboiJapan).Format("20060102_150405") + "-"
+	query := url.Values{
+		"Command":    {"TitleLookup"},
+		"TID":        {"*"},
+		"Fields":     {"TID"},
+		"LastUpdate": {lastUpdate},
+	}
+	body, err := h.request(ctx, "refresh_changes", syoboiTitleEndpoint+"?"+query.Encode(), "application/xml", before, nil)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		XMLName xml.Name        `xml:"TitleLookupResponse"`
+		Result  syoboiXMLResult `xml:"Result"`
+		Items   []struct {
+			ID  int64 `xml:"id,attr"`
+			TID int64 `xml:"TID"`
+		} `xml:"TitleItems>TitleItem"`
+	}
+	if err := xml.Unmarshal(body, &result); err != nil {
+		return nil, err
+	}
+	tids := make([]int64, 0, len(result.Items))
+	switch result.Result.Code {
+	case http.StatusNotFound:
+		return tids, nil
+	case 0, http.StatusOK:
+	default:
+		return nil, fmt.Errorf("unexpected Syoboi title update result: %d", result.Result.Code)
+	}
+	for _, item := range result.Items {
+		tid := max(item.ID, item.TID)
+		if tid <= 0 || tid > 4294967295 {
+			return nil, fmt.Errorf("invalid changed Syoboi TID %d", tid)
+		}
+		tids = append(tids, tid)
+	}
+	return tids, nil
+}
+
+func limitTitleRefreshToChanges(ctx context.Context, tx *sql.Tx, changed []int64) error {
+	// A newly linked season still needs the metadata even when the upstream title is unchanged.
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM animatrix_syoboi_synced_seasons tracked USING seasons
+WHERE tracked.season_id = seasons.id AND tracked.tid IS DISTINCT FROM seasons.shoboi_tid`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+WITH targets AS (
+    SELECT ARRAY(
+        SELECT DISTINCT season.shoboi_tid
+        FROM animatrix_syoboi_refresh job
+        JOIN seasons season ON season.shoboi_tid = ANY(job.pending_tids)
+        LEFT JOIN animatrix_syoboi_synced_seasons tracked ON tracked.season_id = season.id
+        WHERE season.shoboi_tid = ANY($1) OR tracked.season_id IS NULL
+        ORDER BY season.shoboi_tid
+    ) AS tids
+)
+UPDATE animatrix_syoboi_refresh
+SET status = CASE WHEN cardinality(tids) = 0 THEN 'completed' ELSE 'running' END,
+    pending_tids = tids, total = cardinality(tids), discovering = false, attempts = 0,
+    last_completed_at = CASE WHEN cardinality(tids) = 0 THEN snapshot_at ELSE last_completed_at END,
+    next_run_at = clock_timestamp() + $2 * interval '1 second'
+FROM targets`, pq.Array(changed), syoboiBatchInterval.Seconds())
+	return err
 }
 
 func parseSyoboiTitles(body []byte, requested []int64) (syoboiTitleBatch, error) {
@@ -357,9 +459,6 @@ func parseSyoboiTitles(body []byte, requested []int64) (syoboiTitleBatch, error)
 func (titles syoboiTitleBatch) fillSeasons(ctx context.Context, tx *sql.Tx) (int64, error) {
 	if len(titles.tids) == 0 {
 		return 0, nil
-	}
-	if err := catalog.LockWrites(ctx, tx); err != nil {
-		return 0, err
 	}
 	// Apply the blank-field check in the write itself so concurrent manual edits take precedence.
 	rows, err := tx.QueryContext(ctx, `

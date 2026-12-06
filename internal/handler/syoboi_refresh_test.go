@@ -47,7 +47,7 @@ func TestSyoboiRefreshPreservesExistingMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, syoboiRefreshSchema+`;
+	if _, err := db.ExecContext(ctx, `
 CREATE TABLE seasons (
     id integer PRIMARY KEY, season_id text UNIQUE, shoboi_tid bigint,
     season_title text, season_title_yomi text, season_title_en text, season_short_title text, description text
@@ -58,7 +58,7 @@ INSERT INTO seasons VALUES
     (3, 's3', 1234, 'シーズン3', NULL, NULL, NULL, '編集中の説明'),
     (4, 's4', 0, 'シーズン4', NULL, NULL, NULL, '手動登録'),
     (5, 's5', 6789, 'シーズン5', '既存の読み', 'Existing English', NULL, '補完済み'),
-    (6, 's6', 9876, 'シーズン6', NULL, NULL, NULL, '上流で見つからないタイトル');`); err != nil {
+    (6, 's6', 9876, 'シーズン6', NULL, NULL, NULL, '上流で見つからないタイトル');`+syoboiRefreshSchema+syoboiRequestSchema); err != nil {
 		t.Fatal(err)
 	}
 	store, err := catalog.Open(ctx, db)
@@ -150,7 +150,7 @@ INSERT INTO seasons VALUES
 	if calls != 1 {
 		t.Fatalf("requests before Retry-After elapsed: %d", calls)
 	}
-	if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET next_run_at = now()"); err != nil {
+	if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET next_run_at = now(); UPDATE animatrix_syoboi_upstream SET next_request_at = now(), backoff_status = 0"); err != nil {
 		t.Fatal(err)
 	}
 	if err := restarted.refreshTitleBatch(ctx); err != nil {
@@ -199,8 +199,21 @@ FROM seasons ORDER BY id`)
 	if rows.Next() || rows.Err() != nil {
 		t.Fatal("unexpected rows after expected metadata")
 	}
+	var baseline time.Time
+	if err := db.QueryRowContext(ctx, "SELECT last_completed_at FROM animatrix_syoboi_refresh").Scan(&baseline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET last_completed_at = NULL"); err != nil {
+		t.Fatal(err)
+	}
 	t.Run("start cooldown and cancel during an upstream request", func(t *testing.T) {
 		testSyoboiRefreshCancellation(t, ctx, db)
+	})
+	t.Run("refresh changed and new titles and keep the checkpoint until success", func(t *testing.T) {
+		testSyoboiRefreshChanges(t, ctx, db, baseline)
+	})
+	t.Run("share cache and retry time between API processes", func(t *testing.T) {
+		testSyoboiSharedRequests(t, ctx, db)
 	})
 }
 
@@ -249,6 +262,7 @@ func testSyoboiRefreshCancellation(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("completed job cooldown = %+v (%v)", completed, header)
 	}
 	advance()
+	resetSyoboiRequestTime(t, ctx, db)
 	first, _ := call(http.MethodPost, "/refresh", http.StatusAccepted)
 	duplicate, _ := call(http.MethodPost, "/refresh", http.StatusAccepted)
 	if first.JobID != 2 || first.Status != "running" || duplicate.JobID != first.JobID ||
@@ -310,5 +324,147 @@ func testSyoboiRefreshCancellation(t *testing.T, ctx context.Context, db *sql.DB
 	advance()
 	if err := worker.refreshTitleBatch(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func resetSyoboiRequestTime(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_upstream SET next_request_at = now(), backoff_status = 0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testSyoboiRefreshChanges(t *testing.T, ctx context.Context, db *sql.DB, baseline time.Time) {
+	t.Helper()
+	if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET last_completed_at = $1, next_start_at = now(), next_run_at = now()", baseline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO seasons (id, season_id, shoboi_tid) VALUES (7, 's7', 6789)"); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	client := &http.Client{Transport: syoboiTransportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		q := r.URL.Query()
+		var body string
+		switch calls {
+		case 1:
+			lastUpdate := baseline.Add(-time.Minute).In(syoboiJapan).Format("20060102_150405") + "-"
+			if q.Get("TID") != "*" || q.Get("Fields") != "TID" || q.Get("LastUpdate") != lastUpdate {
+				t.Fatalf("unexpected diff request: %s", r.URL)
+			}
+			body = `<TitleLookupResponse><Result><Code>200</Code></Result><TitleItems><TitleItem id="1234"/><TitleItem><TID>99999</TID></TitleItem></TitleItems></TitleLookupResponse>`
+		case 2:
+			if q.Get("TID") != "1234,6789" || q.Get("LastUpdate") != "" {
+				t.Fatalf("expected only changed and newly linked titles, got %s", r.URL)
+			}
+			body = "TID,TitleYomi,TitleEN,ShortTitle,Cat,Comment\n1234,,,,0,\n6789,,,Newly linked,0,\n"
+		case 3:
+			if q.Get("TID") != "*" {
+				t.Fatalf("unexpected request for unmodified metadata: %s", r.URL)
+			}
+			body = `<TitleLookupResponse><Result><Code>404</Code></Result></TitleLookupResponse>`
+		default:
+			t.Fatalf("unexpected request: %s", r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	h := newSyoboiHandler(client)
+	h.db = db
+	progress := func(want string, expectedTotal int, discovering bool) {
+		t.Helper()
+		got, err := h.titleRefreshStatus(ctx)
+		if err != nil || got.Status != want || got.Total != expectedTotal || got.Discovering != discovering {
+			t.Fatalf("refresh progress: %+v (%v)", got, err)
+		}
+	}
+	start := func() {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET next_start_at = now(), next_run_at = now()"); err != nil {
+			t.Fatal(err)
+		}
+		if enqueued, err := h.queueTitleRefresh(ctx); !enqueued || err != nil {
+			t.Fatalf("start differential refresh: %v, %v", enqueued, err)
+		}
+	}
+	run := func() {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET next_run_at = now()"); err != nil {
+			t.Fatal(err)
+		}
+		resetSyoboiRequestTime(t, ctx, db)
+		if err := h.refreshTitleBatch(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	start()
+	progress("running", 3, true)
+	run()
+	progress("running", 2, false)
+	var checkpoint time.Time
+	if err := db.QueryRowContext(ctx, "SELECT last_completed_at FROM animatrix_syoboi_refresh").Scan(&checkpoint); err != nil || !checkpoint.Equal(baseline) {
+		t.Fatalf("watermark moved before success: %v, %v", checkpoint, err)
+	}
+	run()
+	progress("completed", 2, false)
+	var shortTitle string
+	if err := db.QueryRowContext(ctx, "SELECT season_short_title FROM seasons WHERE id = 7").Scan(&shortTitle); err != nil || shortTitle != "Newly linked" {
+		t.Fatalf("newly linked season was skipped: %q, %v", shortTitle, err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT last_completed_at FROM animatrix_syoboi_refresh").Scan(&checkpoint); err != nil || !checkpoint.After(baseline) {
+		t.Fatalf("successful refresh did not advance watermark: %v, %v", checkpoint, err)
+	}
+	start()
+	run()
+	progress("completed", 0, false)
+	if calls != 3 {
+		t.Fatalf("unchanged titles were fetched again: %d requests", calls)
+	}
+}
+
+func testSyoboiSharedRequests(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	resetSyoboiRequestTime(t, ctx, db)
+	calls := 0
+	client := &http.Client{Transport: syoboiTransportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Query().Get("Search") == "cache" {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"Titles":{}}`))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"90"}}, Body: http.NoBody}, nil
+	})}
+	a, b := newSyoboiHandler(client), newSyoboiHandler(client)
+	a.db, b.db = db, db
+	lookup := func(h *syoboiHandler, path string, status, expectedCalls int) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		h.routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != status || calls != expectedCalls {
+			t.Fatalf("%s returned %d, expected %d, calls=%d, expected %d", path, response.Code, status, calls, expectedCalls)
+		}
+		if status == http.StatusTooManyRequests && response.Header().Get("Retry-After") != "90" {
+			t.Fatalf("shared Retry-After = %q", response.Header().Get("Retry-After"))
+		}
+	}
+	lookup(a, "/titles?q=cache", http.StatusOK, 1)
+	lookup(b, "/titles?q=cache", http.StatusOK, 1)
+	resetSyoboiRequestTime(t, ctx, db)
+	lookup(a, "/titles?q=ratelimit", http.StatusTooManyRequests, 2)
+	lookup(b, "/titles/2032", http.StatusTooManyRequests, 2)
+	lookup(b, "/titles?q=cache", http.StatusOK, 2)
+	resetSyoboiRequestTime(t, ctx, db)
+	lock, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err := lock.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", syoboiRequestLock); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	b.routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/titles/2032", nil))
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "2" || calls != 2 {
+		t.Fatalf("queue busy returned %d, retry=%q, calls=%d", response.Code, response.Header().Get("Retry-After"), calls)
 	}
 }
