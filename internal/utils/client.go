@@ -16,6 +16,19 @@ import (
 )
 
 func NewDBClient() (*ent.Client, *sql.DB) {
+	db, err := OpenDB()
+	if err != nil {
+		log.Fatalf("failed opening connection to postgres: %v", err)
+	}
+	client := ent.NewClient(ent.Driver(entsql.OpenDB("postgres", db)))
+	ctx := context.Background()
+	if err := client.Schema.Create(ctx); err != nil {
+		log.Fatalf("failed creating schema resources: %v", err)
+	}
+	return client, db
+}
+
+func OpenDB() (*sql.DB, error) {
 	_ = godotenv.Load()
 	user := os.Getenv("DATABASE_USER")
 	password := os.Getenv("DATABASE_PASSWORD")
@@ -28,15 +41,5 @@ func NewDBClient() (*ent.Client, *sql.DB) {
 		"user=%s password=%s host=%s port=%s dbname=%s sslmode=%s",
 		user, password, host, port, dbname, sslmode,
 	)
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		log.Fatalf("failed opening connection to postgres: %v", err)
-	}
-
-	client := ent.NewClient(ent.Driver(entsql.OpenDB("postgres", db)))
-	ctx := context.Background()
-	if err := client.Schema.Create(ctx); err != nil {
-		log.Fatalf("failed creating schema resources: %v", err)
-	}
-	return client, db
+	return sql.Open("postgres", dsn)
 }

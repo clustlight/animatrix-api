@@ -25,6 +25,7 @@ func NewRouter(client *ent.Client, index *search.Index, db *sql.DB, syoboi http.
 	}))
 
 	r.Route("/v1", func(api chi.Router) {
+		handler.RegisterMediaRoutes(api, db)
 		api.Get("/home", handler.HomeHandler(client))
 
 		api.Get("/series", handler.GetAllSeries(client))

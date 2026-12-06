@@ -6,6 +6,7 @@ import (
 
 	"github.com/clustlight/animatrix-api/ent"
 	"github.com/clustlight/animatrix-api/internal/controller"
+	"github.com/clustlight/animatrix-api/internal/media"
 	"github.com/clustlight/animatrix-api/internal/types"
 
 	"github.com/go-chi/chi/v5"
@@ -61,6 +62,10 @@ func CreateSeries(client *ent.Client) http.HandlerFunc {
 		ctx := r.Context()
 		newSeries, err := controller.CreateSeries(ctx, client, &seriesData)
 		if err != nil {
+			if media.IsDeletionPending(err) {
+				http.Error(w, "Media deletion is pending", http.StatusConflict)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -106,6 +111,10 @@ func BulkCreateSeriesHandler(client *ent.Client) http.HandlerFunc {
 		}
 		newSeriesList, err := controller.BulkCreateSeries(r.Context(), client, seriesList)
 		if err != nil {
+			if media.IsDeletionPending(err) {
+				http.Error(w, "Media deletion is pending", http.StatusConflict)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

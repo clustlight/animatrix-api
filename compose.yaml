@@ -11,7 +11,7 @@ services:
     env_file:
       - .env
   api:
-    build:
+    build: &api-build
       context: .
       dockerfile: Dockerfile
     container_name: api
@@ -36,6 +36,21 @@ services:
       - search
     env_file:
       - .env
+      - path: .env.media-api
+        required: false
+  media-worker:
+    profiles: [media]
+    build: *api-build
+    entrypoint: ["/media-worker"]
+    env_file:
+      - path: .env.media-worker
+        required: false
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+    depends_on:
+      - db
+    restart: unless-stopped
   opensearch-plugins:
     image: &opensearch-image opensearchproject/opensearch:${OPENSEARCH_VERSION:-3.10.1}
     entrypoint: ["/bin/sh", "-ec"]

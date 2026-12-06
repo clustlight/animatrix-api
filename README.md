@@ -76,6 +76,42 @@ Animatrix API is a RESTful server for managing ABM archives.
 - `POST /v1/syoboi/refresh` queues every linked TID for a metadata refresh. `GET /v1/syoboi/refresh` reports progress. The refresh fills missing title fields and imports explicit classifications and structured credits. It preserves manually managed catalog fields and leaves unknown classifications empty. The film category maps to the movie format. The OVA category also contains streaming releases and requires an explicit format in the description.
 - Each accepted start or resume opens a 10-minute cooldown shared by API replicas. Duplicate requests during a running job return its current state. Starts during the cooldown return `429` with `Retry-After` and `next_start_at`. Use `DELETE /v1/syoboi/refresh?job_id={job_id}` to cancel the selected job; updates already committed remain saved.
 
+## Physical media deletion
+
+The existing `DELETE /v1/episode/{id}` and `DELETE /v1/series/{id}` endpoints remove the catalog entry and retain its files. The Web delete dialog also offers physical deletion. This option requires the management token and creates a job.
+
+- `POST /v1/media/deletions` accepts `{"kind":"episode","resource_id":"series_s1_p1"}` or the equivalent `series` request. It returns HTTP 202 with the job ID. A series with seasons still returns HTTP 409.
+- `GET /v1/media/deletions/{job_id}` reads the job. `POST /v1/media/deletions/{job_id}/retry` requeues a failed job. Both are also available in the Web app at `/media/deletions`.
+- Physical deletion targets exactly the files under the existing ABM keys. A versioned bucket also has its matching historical versions removed. Series deletion targets the two series images. Season deletion keeps its existing behavior and preserves the shared series image.
+
+To enable this flow, first update all dataloader instances so they reserve a resource via the API around registration and upload. Set their `MEDIA_UPLOAD_TOKEN` to match the API. Stop older or direct writers before enabling deletion. The API cannot coordinate uploads that bypass its reservation endpoint.
+
+Copy `.env.media-api.sample` to `.env.media-api` and set distinct random values for `MEDIA_DELETE_TOKEN` and `MEDIA_UPLOAD_TOKEN`. The delete token authorizes job management and is entered in the Web dialog. Copy `.env.media-worker.sample` to `.env.media-worker` and configure the database, MinIO endpoint, and bucket. Keep these settings in their respective service files and use HTTPS to access the API outside local development. Start it with `docker compose --profile media up -d --build`. The worker connects to the API database and MinIO without exposing an HTTP port.
+
+The worker's MinIO credentials need `s3:GetBucketVersioning` and `s3:DeleteObject` on the managed bucket and objects. With bucket versioning enabled or suspended, grant `s3:ListBucketVersions` and `s3:DeleteObjectVersion` for the managed keys. The MinIO SDK may also need `s3:GetBucketLocation` if a region is unspecified.
+
+An upload reservation blocks the worker until the uploader releases it. After a dataloader crash, confirm its upload has stopped, then release the reservation using `POST /v1/media/uploads/release` with the upload token and the original `kind`, `resource_id`, and `reservation_id`. The reservation is recorded in `media_uploads` if the uploader is unable to report its ID. Physical deletion completion describes MinIO. If there is a separate cache or backup, those systems follow their own retention rules.
+
+## Audit storage against the catalog
+
+In the Web app, open **ストレージ照合** from the media deletion status page or go to `/media/audit`. Enter the media deletion token to view the latest audit or start a new one. The worker runs the same comparison as the CLI and records the result in PostgreSQL. Use the summary totals to filter the findings, or search by catalog ID or object key. Update the API, worker, and Web app together to enable the screen.
+
+The Web app remembers an accepted media token in the browser tab for up to eight hours. Its audit and deletion screens share that authentication. A rejected token is cleared and the screen prompts for reauthentication. Use **認証を解除** to end the session early.
+
+Run a one-off audit with the worker's existing database and MinIO configuration. Build the updated worker image first. The command reads the catalog and current object listing.
+
+```sh
+docker compose --profile media build media-worker
+docker compose --profile media run --rm -T media-worker audit > media-audit.json
+docker compose --profile media run --rm -T media-worker audit -format csv > media-audit.csv
+```
+
+The audit requires bucket-listing access (`s3:ListBucket`) and PostgreSQL read access. For the audit alone, MinIO deletion permissions and the API's deletion tokens are unnecessary. Use a separate read-only account when appropriate. Keep the API catalog database and the intended media bucket in the worker env.
+
+JSON includes counts and per-key findings. CSV lists the findings and writes totals to stderr. A `missing` object has a catalog reference without a current object. An `unregistered` object matches the catalog's media path layout and has no generated catalog reference. Keys outside that layout are counted under `unmanaged_objects`. Series images, episode videos and thumbnails, and season references to shared thumbnails are checked. Missing videos and missing images have separate totals because some images are optional. Profile image URLs and historical MinIO versions are outside the audit scope.
+
+The catalog snapshots bracketing the object listing help identify changes during the scan. Findings with an upload reservation, pending deletion, or a catalog change are marked in the `activity` column and counted under `changing_objects`. Failed deletion jobs are counted separately. Run the audit again after active uploads and deletions finish when you need a stable comparison.
+
 ## Full-text search
 
 Run `docker compose up -d --build` in the API project. Compose builds the API and pulls the official OpenSearch image. An initialization service downloads Kuromoji into a version-specific volume before OpenSearch starts. This download requires internet access the first time each OpenSearch version is used. OpenSearch has a 2 GiB container memory limit by default and is reachable by the API over a private network. On Linux, set `vm.max_map_count` to at least `262144` on the Docker host. Persist the `opensearch-data` volume across deployments.

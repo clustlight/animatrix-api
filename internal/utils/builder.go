@@ -3,7 +3,6 @@ package utils
 import (
 	"net/url"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -60,8 +59,9 @@ func getImgproxyURL(originalURL string, sizeType string, size int) string {
 
 func BuildSeriesResponse(series *ent.Series, withSeasons, withEpisodes bool) types.SeriesResponse {
 	baseURL := getObjectStorageURL()
-	origThumb := JoinURL(baseURL, series.SeriesID+"/thumbnail.png")
-	origPortrait := JoinURL(baseURL, series.SeriesID+"/portrait.png")
+	thumbnail, portrait := SeriesObjectKeys(series.SeriesID)
+	origThumb := JoinURL(baseURL, thumbnail)
+	origPortrait := JoinURL(baseURL, portrait)
 	resp := types.SeriesResponse{
 		SeriesID:     series.SeriesID,
 		Title:        series.Title,
@@ -83,27 +83,13 @@ func BuildSeriesResponse(series *ent.Series, withSeasons, withEpisodes bool) typ
 	return resp
 }
 
-func extractSeriesIDAndSuffix(seasonID string) (seriesID, suffix string) {
-	idx := strings.Index(seasonID, "_")
-	if idx == -1 {
-		return seasonID, ""
-	}
-	seriesID = seasonID[:idx]
-	rest := seasonID[idx+1:]
-	re := regexp.MustCompile(`^s\d+`)
-	suffix = re.FindString(rest)
-	return
-}
-
 func BuildSeasonResponse(season *ent.Season, withEpisodes bool) types.SeasonResponse {
 	baseURL := getObjectStorageURL()
 	seriesIDVal := ""
 	if season.Edges.Series != nil {
 		seriesIDVal = season.Edges.Series.SeriesID
 	}
-	parsedSeriesID, _ := extractSeriesIDAndSuffix(season.SeasonID)
-
-	thumbURL := JoinURL(baseURL, parsedSeriesID+"/thumbnail.png")
+	thumbURL := JoinURL(baseURL, SeasonThumbnailObjectKey(season.SeasonID))
 	thumbURL = getImgproxyURL(thumbURL, "h", 360)
 	resp := types.SeasonResponse{
 		SeriesID:         seriesIDVal,
@@ -134,9 +120,9 @@ func BuildSeasonResponse(season *ent.Season, withEpisodes bool) types.SeasonResp
 
 func BuildEpisodeResponse(ep *ent.Episode) types.EpisodeResponse {
 	baseURL := getObjectStorageURL()
-	epPath := strings.Replace(ep.EpisodeID, "_", "/", 1)
-	VideoUrl := JoinURL(baseURL, epPath+"/video.mp4")
-	ThumbnailUrl := JoinURL(baseURL, epPath+"/thumbnail.png")
+	thumbnail, video := EpisodeObjectKeys(ep.EpisodeID)
+	VideoUrl := JoinURL(baseURL, video)
+	ThumbnailUrl := JoinURL(baseURL, thumbnail)
 	ThumbnailUrl = getImgproxyURL(ThumbnailUrl, "h", 240)
 
 	return types.EpisodeResponse{
@@ -154,4 +140,19 @@ func BuildEpisodeResponse(ep *ent.Episode) types.EpisodeResponse {
 		VideoURL:       VideoUrl,
 		ThumbnailURL:   ThumbnailUrl,
 	}
+}
+
+func SeriesObjectKeys(id string) (thumbnail, portrait string) {
+	return id + "/thumbnail.png", id + "/portrait.png"
+}
+
+func SeasonThumbnailObjectKey(id string) string {
+	seriesID, _, _ := strings.Cut(id, "_")
+	thumbnail, _ := SeriesObjectKeys(seriesID)
+	return thumbnail
+}
+
+func EpisodeObjectKeys(id string) (thumbnail, video string) {
+	path := strings.Replace(id, "_", "/", 1)
+	return path + "/thumbnail.png", path + "/video.mp4"
 }

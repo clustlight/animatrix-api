@@ -3,6 +3,8 @@
 
 ### dotenv ###
 .env
+.env.media-api
+.env.media-worker
 
 data/*
 

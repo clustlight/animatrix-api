@@ -10,6 +10,7 @@ import (
 	"github.com/clustlight/animatrix-api/internal"
 	"github.com/clustlight/animatrix-api/internal/catalog"
 	"github.com/clustlight/animatrix-api/internal/handler"
+	"github.com/clustlight/animatrix-api/internal/media"
 	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/clustlight/animatrix-api/internal/utils"
 )
@@ -17,6 +18,19 @@ import (
 func main() {
 	client, db := utils.NewDBClient()
 	defer client.Close()
+
+	deleteToken, uploadToken := os.Getenv("MEDIA_DELETE_TOKEN"), os.Getenv("MEDIA_UPLOAD_TOKEN")
+	if deleteToken != "" || uploadToken != "" {
+		if deleteToken == "" || uploadToken == "" || deleteToken == uploadToken {
+			log.Fatal("MEDIA_DELETE_TOKEN and MEDIA_UPLOAD_TOKEN must both be set and distinct")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := media.Install(ctx, db)
+		cancel()
+		if err != nil {
+			log.Fatalf("install media deletion queue: %v", err)
+		}
+	}
 
 	store, err := catalog.Open(context.Background(), db)
 	if err != nil {
