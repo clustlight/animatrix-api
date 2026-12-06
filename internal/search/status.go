@@ -22,10 +22,6 @@ type IndexStatus struct {
 
 // Status checks the configured index and the shared queue without changing either.
 func (idx *Index) Status(ctx context.Context, db *sql.DB) IndexStatus {
-	if idx == nil {
-		return IndexStatus{State: "disabled", CheckedAt: time.Now().UTC()}
-	}
-
 	status := IndexStatus{IndexName: idx.name}
 	var pending int64
 	var synced, failed sql.NullTime

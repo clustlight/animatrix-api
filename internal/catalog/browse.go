@@ -230,7 +230,7 @@ WHERE sl.season_id = s.id AND l.kind = 'tag' AND l.id = requested.id))`, pq.Arra
 }
 
 // Find applies all catalog filters before collapsing to a series or applying the result limit.
-func (s *Store) Find(ctx context.Context, f Filter, index *search.Index, legacyIDs func(context.Context, string) ([]string, error)) (Results, error) {
+func (s *Store) Find(ctx context.Context, f Filter, index *search.Index) (Results, error) {
 	out := Results{Items: []Match{}}
 	conditions, args := buildFilter(f)
 	order := "series_title ASC, series_id ASC"
@@ -238,26 +238,17 @@ func (s *Store) Find(ctx context.Context, f Filter, index *search.Index, legacyI
 		order = "series_title DESC, series_id ASC"
 	}
 	if f.Keyword != "" {
-		if index != nil {
-			eligible, err := s.eligibleSeries(ctx, conditions, args)
-			if err != nil {
-				return out, err
-			}
-			ids, err := index.RestrictedSeriesIDs(ctx, f.Keyword, eligible)
-			if err != nil {
-				return out, fmt.Errorf("%w: %v", ErrSearchUnavailable, err)
-			}
-			args = append(args, pq.Array(ids))
-			conditions = append(conditions, fmt.Sprintf("r.id = ANY($%d::bigint[])", len(args)))
-			order = fmt.Sprintf("array_position($%d::bigint[], parent_id), series_id", len(args))
-		} else {
-			ids, err := legacyIDs(ctx, f.Keyword)
-			if err != nil {
-				return out, err
-			}
-			args = append(args, pq.Array(ids))
-			conditions = append(conditions, fmt.Sprintf("r.series_id = ANY($%d::text[])", len(args)))
+		eligible, err := s.eligibleSeries(ctx, conditions, args)
+		if err != nil {
+			return out, err
 		}
+		ids, err := index.RestrictedSeriesIDs(ctx, f.Keyword, eligible)
+		if err != nil {
+			return out, fmt.Errorf("%w: %v", ErrSearchUnavailable, err)
+		}
+		args = append(args, pq.Array(ids))
+		conditions = append(conditions, fmt.Sprintf("r.id = ANY($%d::bigint[])", len(args)))
+		order = fmt.Sprintf("array_position($%d::bigint[], parent_id), series_id", len(args))
 	}
 	seasonOrder := "year, month, number, season_id"
 	resultSet := "SELECT * FROM matched"

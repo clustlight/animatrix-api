@@ -16,12 +16,11 @@ import (
 	"github.com/clustlight/animatrix-api/ent"
 )
 
-func TestStatusWithoutOpenSearch(t *testing.T) {
-	var index *Index
-	status := index.Status(t.Context(), nil)
-	if status.State != "disabled" || status.IndexedDocuments != nil ||
-		status.PendingDocuments != nil || status.CheckedAt.IsZero() {
-		t.Fatalf("disabled status = %+v", status)
+func TestNewIndexRequiresOpenSearchURL(t *testing.T) {
+	for _, rawURL := range []string{"", " \t\n"} {
+		if _, err := NewIndex(rawURL, "", "", ""); err == nil || err.Error() != "OPENSEARCH_URL is required" {
+			t.Errorf("NewIndex(%q) error = %v, want missing OpenSearch URL", rawURL, err)
+		}
 	}
 }
 

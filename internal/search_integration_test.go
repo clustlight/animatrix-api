@@ -18,20 +18,35 @@ import (
 
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/clustlight/animatrix-api/ent"
+	"github.com/clustlight/animatrix-api/internal/catalog"
+	"github.com/clustlight/animatrix-api/internal/handler"
 	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/clustlight/animatrix-api/internal/types"
 	_ "github.com/lib/pq"
 )
 
-func TestSearchStatusRouteWhenIndexIsDisabled(t *testing.T) {
-	router := NewRouter(nil, nil, nil, http.NotFoundHandler())
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/search/status", nil))
-	var status search.IndexStatus
-	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil ||
-		response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
-		status.State != "disabled" {
-		t.Fatalf("disabled search status: HTTP %d %s (%v)", response.Code, response.Body.String(), err)
+func TestSearchRoutesWhenOpenSearchUnavailable(t *testing.T) {
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+	index, err := search.NewIndex(upstream.URL, "test-index", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(nil, index, nil, http.NotFoundHandler())
+	paths := []string{"/v1/search?q=anime", "/v1/search/suggestions?q=anime"}
+	for _, path := range paths {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: HTTP %d %s, want 503", path, response.Code, response.Body.String())
+		}
+	}
+	if got := requests.Load(); got != int32(len(paths)) {
+		t.Errorf("OpenSearch received %d requests, want %d", got, len(paths))
 	}
 }
 
@@ -84,7 +99,12 @@ func TestOpenSearchIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(client, idx, db, http.NotFoundHandler())
+	catalogStore, err := catalog.Open(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(client, idx, db, http.NotFoundHandler(),
+		handler.NewCatalogRouter(catalogStore, idx, catalog.NewWikimedia()))
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -148,6 +168,13 @@ func TestOpenSearchIntegration(t *testing.T) {
 	await("高原", "library")
 	await("灯台", "library")
 	await("ホシノトショカン", "library")
+	catalogQuery := "/v1/catalog?q=" + url.QueryEscape("猫")
+	catalogResponse := call("GET", catalogQuery, "")
+	var catalogMatches catalog.Results
+	if err := json.Unmarshal(catalogResponse.Body.Bytes(), &catalogMatches); err != nil ||
+		catalogResponse.Code != http.StatusOK || len(catalogMatches.Items) != 1 || catalogMatches.Items[0].SeriesID != "library" {
+		t.Fatalf("catalog keyword search: HTTP %d %s (%v)", catalogResponse.Code, catalogResponse.Body.String(), err)
+	}
 	await("ａｒ ｌｉｂ", "library")
 	await("星の図書館", "library", "town")
 	await("猫", "library")
@@ -200,6 +227,9 @@ func TestOpenSearchIntegration(t *testing.T) {
 	r := call("GET", "/v1/search?q="+url.QueryEscape("列車"), "")
 	if r.Code != http.StatusServiceUnavailable {
 		t.Fatalf("search outage: HTTP %d %s", r.Code, r.Body.String())
+	}
+	if r := call("GET", catalogQuery, ""); r.Code != http.StatusServiceUnavailable {
+		t.Fatalf("catalog search outage: HTTP %d %s", r.Code, r.Body.String())
 	}
 	r = call("GET", "/v1/search/status", "")
 	var status search.IndexStatus

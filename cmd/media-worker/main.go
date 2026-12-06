@@ -12,6 +12,7 @@ import (
 
 	"github.com/clustlight/animatrix-api/internal/media"
 	"github.com/clustlight/animatrix-api/internal/utils"
+	"github.com/joho/godotenv"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
@@ -26,6 +27,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	_ = godotenv.Load()
 	db, err := utils.OpenDB()
 	if err != nil {
 		log.Fatal(err)

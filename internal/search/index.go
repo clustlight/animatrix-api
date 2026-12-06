@@ -31,6 +31,10 @@ type Index struct {
 }
 
 func NewIndex(rawURL, name, username, password string) (*Index, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return nil, fmt.Errorf("OPENSEARCH_URL is required")
+	}
 	endpoint, err := url.Parse(rawURL)
 	if err != nil || endpoint == nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") ||
 		endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {

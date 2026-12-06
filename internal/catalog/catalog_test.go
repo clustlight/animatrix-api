@@ -160,13 +160,13 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 	}
 	f := Filter{Year: 2024, Quarter: 2, Person: personID, Role: "出演", SeriesView: true,
 		Genres: []int64{first.Genres[0].ID}, Tags: []int64{first.Tags[0].ID, first.Tags[1].ID}}
-	results, err := store.Find(ctx, f, nil, nil)
+	results, err := store.Find(ctx, f, nil)
 	if err != nil || len(results.Items) != 1 || results.Items[0].SeasonID != "one-spring" ||
 		len(results.Items[0].Credits) != 1 || results.Items[0].Credits[0].Character != "主人公" {
 		t.Fatalf("combined filters: %+v, %v", results, err)
 	}
 	f.Role = "監督"
-	results, err = store.Find(ctx, f, nil, nil)
+	results, err = store.Find(ctx, f, nil)
 	if err != nil || len(results.Items) != 0 {
 		t.Fatalf("person and role must match the same credit: %+v, %v", results, err)
 	}
@@ -184,7 +184,7 @@ INSERT INTO seasons VALUES (11, 'one-spring', 1, 'One Spring', 1, 2024, 4, 100, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err = store.Find(ctx, f, index, nil)
+	results, err = store.Find(ctx, f, index)
 	if err != nil || len(results.Items) != 1 || results.Items[0].SeasonID != "one-spring" {
 		t.Fatalf("combined keyword and metadata filters: %+v, %v", results, err)
 	}
@@ -402,7 +402,7 @@ WHERE id IN (11, 22, 23)`); err != nil {
 		}
 		check := func(filter Filter, want ...string) {
 			t.Helper()
-			results, err := store.Find(ctx, filter, nil, nil)
+			results, err := store.Find(ctx, filter, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

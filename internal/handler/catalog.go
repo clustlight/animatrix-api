@@ -13,14 +13,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/clustlight/animatrix-api/ent"
 	"github.com/clustlight/animatrix-api/internal/catalog"
-	"github.com/clustlight/animatrix-api/internal/controller"
 	"github.com/clustlight/animatrix-api/internal/search"
 	"github.com/go-chi/chi/v5"
 )
 
-func NewCatalogRouter(store *catalog.Store, client *ent.Client, index *search.Index, source *catalog.Wikimedia) http.Handler {
+func NewCatalogRouter(store *catalog.Store, index *search.Index, source *catalog.Wikimedia) http.Handler {
 	router := chi.NewRouter()
 	router.Get("/", func(w http.ResponseWriter, r *http.Request) {
 		f, err := catalogFilter(r.URL.Query())
@@ -28,14 +26,7 @@ func NewCatalogRouter(store *catalog.Store, client *ent.Client, index *search.In
 			writeCatalog(w, nil, err)
 			return
 		}
-		result, err := store.Find(r.Context(), f, index, func(ctx context.Context, q string) ([]string, error) {
-			rows, err := controller.SearchSeries(ctx, client, q)
-			ids := make([]string, 0, len(rows))
-			for _, row := range rows {
-				ids = append(ids, row.SeriesID)
-			}
-			return ids, err
-		})
+		result, err := store.Find(r.Context(), f, index)
 		writeCatalog(w, result, err)
 	})
 	router.Get("/facets", func(w http.ResponseWriter, r *http.Request) {

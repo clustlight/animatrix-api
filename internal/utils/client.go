@@ -11,7 +11,6 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/clustlight/animatrix-api/ent"
-	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 )
 
@@ -29,7 +28,6 @@ func NewDBClient() (*ent.Client, *sql.DB) {
 }
 
 func OpenDB() (*sql.DB, error) {
-	_ = godotenv.Load()
 	user := os.Getenv("DATABASE_USER")
 	password := os.Getenv("DATABASE_PASSWORD")
 	host := os.Getenv("DATABASE_HOST")
