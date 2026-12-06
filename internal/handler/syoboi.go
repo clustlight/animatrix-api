@@ -25,6 +25,8 @@ const (
 	syoboiRequestGap     = time.Second
 	syoboiCacheEntries   = 128
 	syoboiCacheBodyLimit = 64 << 10
+	syoboiUserAgent      = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+		"Chrome/158.0.0.0 Safari/537.36"
 )
 
 type syoboiHandler struct {
@@ -32,6 +34,7 @@ type syoboiHandler struct {
 	db          *sql.DB
 	upstream    chan struct{}
 	nextRequest time.Time // Accessed while holding upstream.
+	backoffCode int       // Accessed while holding upstream.
 	cacheMu     sync.Mutex
 	cache       map[string]syoboiCacheEntry
 }
@@ -74,6 +77,7 @@ func (h *syoboiHandler) routes() http.Handler {
 	r.Get("/titles/{tid}/programs", h.getPrograms)
 	r.Get("/refresh", h.getTitleRefresh)
 	r.Post("/refresh", h.startTitleRefresh)
+	r.Delete("/refresh", h.cancelTitleRefresh)
 	return r
 }
 
@@ -120,6 +124,19 @@ func (h *syoboiHandler) fetch(w http.ResponseWriter, r *http.Request, query url.
 	defer cancel()
 	body, err := h.lookup(ctx, query.Encode(), field, optionalFields)
 	if err != nil {
+		var responseErr *syoboiStatusError
+		if errors.As(err, &responseErr) {
+			switch responseErr.status {
+			case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+				setSyoboiRetryAfter(w, responseErr.retryAfter)
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "Syoboi temporarily unavailable", responseErr.status)
+				return
+			case http.StatusGatewayTimeout:
+				http.Error(w, "Syoboi request timed out", http.StatusGatewayTimeout)
+				return
+			}
+		}
 		var timeout net.Error
 		if errors.As(err, &timeout) && timeout.Timeout() {
 			http.Error(w, "Syoboi request timed out", http.StatusGatewayTimeout)
@@ -130,6 +147,11 @@ func (h *syoboiHandler) fetch(w http.ResponseWriter, r *http.Request, query url.
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(body)
+}
+
+func setSyoboiRetryAfter(w http.ResponseWriter, delay time.Duration) {
+	seconds := 1 + max(0, (delay-1)/time.Second)
+	w.Header().Set("Retry-After", strconv.FormatInt(int64(seconds), 10))
 }
 
 func (h *syoboiHandler) lookup(ctx context.Context, query, field string, optionalFields []string) ([]byte, error) {
@@ -182,6 +204,9 @@ func (h *syoboiHandler) releaseUpstream() {
 
 func (h *syoboiHandler) waitForUpstream(ctx context.Context) error {
 	if delay := time.Until(h.nextRequest); delay > 0 {
+		if h.backoffCode != 0 {
+			return &syoboiStatusError{status: h.backoffCode, retryAfter: delay, deferred: true}
+		}
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {
@@ -196,6 +221,7 @@ func (h *syoboiHandler) waitForUpstream(ctx context.Context) error {
 type syoboiStatusError struct {
 	status     int
 	retryAfter time.Duration
+	deferred   bool
 }
 
 func (err *syoboiStatusError) Error() string {
@@ -208,10 +234,14 @@ func (h *syoboiHandler) get(ctx context.Context, endpoint, accept string) ([]byt
 		return nil, nil, err
 	}
 	req.Header.Set("Accept", accept)
-	req.Header.Set("User-Agent", "Animatrix-API/1 (+https://github.com/clustlight/animatrix-api)")
+	req.Header.Set("User-Agent", syoboiUserAgent)
 
 	delay := syoboiRequestGap
-	defer func() { h.nextRequest = time.Now().Add(delay) }()
+	backoffCode := 0
+	defer func() {
+		h.nextRequest = time.Now().Add(delay)
+		h.backoffCode = backoffCode
+	}()
 	resp, err := h.client.Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -220,6 +250,7 @@ func (h *syoboiHandler) get(ctx context.Context, endpoint, accept string) ([]byt
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 			delay = syoboiRetryDelay(resp.Header.Get("Retry-After"))
+			backoffCode = resp.StatusCode
 		}
 		return nil, nil, &syoboiStatusError{status: resp.StatusCode, retryAfter: delay}
 	}

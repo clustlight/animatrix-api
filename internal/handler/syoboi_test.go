@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type syoboiTransportFunc func(*http.Request) (*http.Response, error)
@@ -45,6 +46,11 @@ func TestSyoboiRoutes(t *testing.T) {
 				if r.Method != http.MethodGet || r.URL.String() != syoboiEndpoint+"?"+tt.query || r.Header.Get("Origin") != "" {
 					t.Fatalf("unexpected upstream request: %s %s (Origin %q)", r.Method, r.URL, r.Header.Get("Origin"))
 				}
+				const expectedAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+					"Chrome/158.0.0.0 Safari/537.36"
+				if agent := r.UserAgent(); agent != expectedAgent {
+					t.Fatalf("unexpected upstream User-Agent: %q", agent)
+				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tt.upstream))}, nil
 			})}
 			router := newSyoboiHandler(client).routes()
@@ -74,7 +80,9 @@ func TestSyoboiRequestErrors(t *testing.T) {
 		{name: "missing query", path: "/titles", want: http.StatusBadRequest},
 		{name: "invalid TID", path: "/titles/0", want: http.StatusBadRequest},
 		{name: "invalid count", path: "/titles/2032/programs?count=1,2", want: http.StatusBadRequest},
-		{name: "HTTP error", path: "/titles?q=test", upstream: &http.Response{StatusCode: http.StatusServiceUnavailable}, want: http.StatusBadGateway},
+		{name: "HTTP error", path: "/titles?q=test", upstream: &http.Response{StatusCode: http.StatusInternalServerError}, want: http.StatusBadGateway},
+		{name: "upstream unavailable", path: "/titles?q=test", upstream: &http.Response{StatusCode: http.StatusServiceUnavailable}, want: http.StatusServiceUnavailable},
+		{name: "upstream timeout", path: "/titles?q=test", upstream: &http.Response{StatusCode: http.StatusGatewayTimeout}, want: http.StatusGatewayTimeout},
 		{name: "non-JSON", path: "/titles?q=test", upstream: &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("<html>unavailable</html>"))}, want: http.StatusBadGateway},
 		{name: "timeout", path: "/titles?q=test", err: context.DeadlineExceeded, want: http.StatusGatewayTimeout},
 	}
@@ -92,5 +100,30 @@ func TestSyoboiRequestErrors(t *testing.T) {
 				t.Fatalf("got status %d, want %d", response.Code, tt.want)
 			}
 		})
+	}
+}
+
+func TestSyoboiRateLimitRepliesDuringCooldown(t *testing.T) {
+	calls := 0
+	client := &http.Client{Transport: syoboiTransportFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     http.Header{"Retry-After": {"7200"}},
+			Body:       http.NoBody,
+		}, nil
+	})}
+	router := newSyoboiHandler(client).routes()
+	for _, path := range []string{"/titles?q=first", "/titles/2032", "/titles/2032/programs?count=1"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+		cancel()
+		if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") != "7200" {
+			t.Fatalf("%s returned HTTP %d, retry after %q", path, response.Code, response.Header().Get("Retry-After"))
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("upstream calls during cooldown = %d, want one", calls)
 	}
 }

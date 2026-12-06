@@ -31,20 +31,37 @@ CREATE TABLE IF NOT EXISTS animatrix_syoboi_refresh (
     updated_seasons integer NOT NULL DEFAULT 0,
     attempts integer NOT NULL DEFAULT 0,
     next_run_at timestamptz NOT NULL DEFAULT now()
-)`
+);
+ALTER TABLE animatrix_syoboi_refresh
+    ADD COLUMN IF NOT EXISTS job_id bigint NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS next_start_at timestamptz`
+
+const (
+	syoboiRefreshCooldown = 10 * time.Minute
+	syoboiBatchSize       = 100
+	syoboiBatchInterval   = 5 * time.Second
+	syoboiBatchLock       = 520247222
+)
 
 type syoboiRefreshStatus struct {
-	Status         string `json:"status"`
-	Total          int    `json:"total"`
-	Processed      int    `json:"processed"`
-	UpdatedSeasons int    `json:"updated_seasons"`
+	JobID          int64      `json:"job_id,omitempty"`
+	Status         string     `json:"status"`
+	Total          int        `json:"total"`
+	Processed      int        `json:"processed"`
+	UpdatedSeasons int        `json:"updated_seasons"`
+	NextRunAt      *time.Time `json:"next_run_at,omitempty"`
+	NextStartAt    *time.Time `json:"next_start_at,omitempty"`
 }
 
 func (h *syoboiHandler) titleRefreshStatus(ctx context.Context) (syoboiRefreshStatus, error) {
 	status := syoboiRefreshStatus{Status: "idle"}
 	err := h.db.QueryRowContext(ctx, `
-SELECT status, total, total - cardinality(pending_tids), updated_seasons
-FROM animatrix_syoboi_refresh`).Scan(&status.Status, &status.Total, &status.Processed, &status.UpdatedSeasons)
+SELECT job_id, status, total, total - cardinality(pending_tids), updated_seasons,
+       CASE WHEN status IN ('running', 'failed') AND next_run_at > now() THEN next_run_at END,
+       CASE WHEN next_start_at > now() THEN next_start_at END
+FROM animatrix_syoboi_refresh`).Scan(
+		&status.JobID, &status.Status, &status.Total, &status.Processed, &status.UpdatedSeasons,
+		&status.NextRunAt, &status.NextStartAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -52,15 +69,41 @@ FROM animatrix_syoboi_refresh`).Scan(&status.Status, &status.Total, &status.Proc
 }
 
 func (h *syoboiHandler) getTitleRefresh(w http.ResponseWriter, r *http.Request) {
-	h.writeTitleRefresh(w, r, http.StatusOK)
+	status, err := h.titleRefreshStatus(r.Context())
+	if err != nil {
+		log.Printf("read Syoboi refresh: %v", err)
+		http.Error(w, "failed to read Syoboi refresh status", http.StatusInternalServerError)
+		return
+	}
+	writeTitleRefresh(w, status, http.StatusOK)
 }
 
 func (h *syoboiHandler) startTitleRefresh(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	status, err := h.titleRefreshStatus(ctx)
-	if err == nil && status.Status != "running" {
-		// An active job keeps its original snapshot. After a failure, resume its pending TIDs.
-		_, err = h.db.ExecContext(ctx, `
+	started := false
+	if err == nil && status.Status != "running" && status.NextStartAt == nil {
+		started, err = h.queueTitleRefresh(ctx)
+		if err == nil {
+			status, err = h.titleRefreshStatus(ctx)
+		}
+	}
+	if err != nil {
+		log.Printf("start Syoboi refresh: %v", err)
+		http.Error(w, "failed to start Syoboi refresh", http.StatusInternalServerError)
+		return
+	}
+	if !started && status.Status != "running" && status.NextStartAt != nil {
+		setSyoboiRetryAfter(w, time.Until(*status.NextStartAt))
+		writeTitleRefresh(w, status, http.StatusTooManyRequests)
+		return
+	}
+	writeTitleRefresh(w, status, http.StatusAccepted)
+}
+
+func (h *syoboiHandler) queueTitleRefresh(ctx context.Context) (bool, error) {
+	// The conflict condition applies across replicas. A failed job can resume its pending TIDs.
+	result, err := h.db.ExecContext(ctx, `
 WITH targets AS (
     SELECT ARRAY(
         SELECT DISTINCT shoboi_tid FROM seasons
@@ -68,8 +111,9 @@ WITH targets AS (
         ORDER BY shoboi_tid
     ) AS tids
 )
-INSERT INTO animatrix_syoboi_refresh AS job (singleton, status, pending_tids, total)
-SELECT true, CASE WHEN cardinality(tids) = 0 THEN 'completed' ELSE 'running' END, tids, cardinality(tids)
+INSERT INTO animatrix_syoboi_refresh AS job (singleton, status, pending_tids, total, next_start_at)
+SELECT true, CASE WHEN cardinality(tids) = 0 THEN 'completed' ELSE 'running' END, tids, cardinality(tids),
+       clock_timestamp() + $1 * interval '1 second'
 FROM targets
 ON CONFLICT (singleton) DO UPDATE SET
     status = CASE WHEN job.status = 'failed' THEN 'running' ELSE EXCLUDED.status END,
@@ -77,32 +121,52 @@ ON CONFLICT (singleton) DO UPDATE SET
     total = CASE WHEN job.status = 'failed' THEN job.total ELSE EXCLUDED.total END,
     updated_seasons = CASE WHEN job.status = 'failed' THEN job.updated_seasons ELSE 0 END,
     attempts = 0,
-    next_run_at = GREATEST(job.next_run_at, now())
-WHERE job.status <> 'running'`)
-	}
+    job_id = job.job_id + 1,
+    next_run_at = GREATEST(job.next_run_at, now()),
+    next_start_at = clock_timestamp() + $1 * interval '1 second'
+WHERE job.status <> 'running'
+  AND (job.next_start_at IS NULL OR job.next_start_at <= clock_timestamp())`, syoboiRefreshCooldown.Seconds())
 	if err != nil {
-		log.Printf("start Syoboi refresh: %v", err)
-		http.Error(w, "failed to start Syoboi refresh", http.StatusInternalServerError)
-		return
+		return false, err
 	}
-	h.writeTitleRefresh(w, r, http.StatusAccepted)
+	rows, err := result.RowsAffected()
+	return rows != 0, err
 }
 
-func (h *syoboiHandler) writeTitleRefresh(w http.ResponseWriter, r *http.Request, code int) {
-	status, err := h.titleRefreshStatus(r.Context())
+func (h *syoboiHandler) cancelTitleRefresh(w http.ResponseWriter, r *http.Request) {
+	jobID, err := strconv.ParseInt(r.URL.Query().Get("job_id"), 10, 64)
+	if err != nil || jobID <= 0 {
+		http.Error(w, "'job_id' must be a positive integer", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	_, err = h.db.ExecContext(ctx, `
+UPDATE animatrix_syoboi_refresh SET status = 'canceled'
+WHERE job_id = $1 AND status IN ('running', 'failed')`, jobID)
 	if err != nil {
-		log.Printf("read Syoboi refresh: %v", err)
+		log.Printf("cancel Syoboi refresh: %v", err)
+		http.Error(w, "failed to cancel Syoboi refresh", http.StatusInternalServerError)
+		return
+	}
+	status, err := h.titleRefreshStatus(ctx)
+	if err != nil {
+		log.Printf("read canceled Syoboi refresh: %v", err)
 		http.Error(w, "failed to read Syoboi refresh status", http.StatusInternalServerError)
 		return
 	}
+	code := http.StatusOK
+	if status.JobID != jobID {
+		code = http.StatusConflict
+	}
+	writeTitleRefresh(w, status, code)
+}
+
+func writeTitleRefresh(w http.ResponseWriter, status syoboiRefreshStatus, code int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(status)
 }
-
-const syoboiBatchSize = 100
-const syoboiBatchInterval = 5 * time.Second
 
 func (h *syoboiHandler) runTitleRefresh(ctx context.Context) {
 	ticker := time.NewTicker(syoboiBatchInterval)
@@ -120,18 +184,22 @@ func (h *syoboiHandler) runTitleRefresh(ctx context.Context) {
 }
 
 func (h *syoboiHandler) refreshTitleBatch(ctx context.Context) error {
-	tx, err := h.db.BeginTx(ctx, nil)
+	tx, err := h.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var locked bool
+	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", syoboiBatchLock).Scan(&locked); err != nil || !locked {
+		return err
+	}
+	var jobID int64
 	var tids pq.Int64Array
 	var attempts int
-	// Lock the pending batch across API replicas. Cancelling the transaction leaves it pending.
+	// Serialize workers across replicas without locking the job row during the upstream request.
 	err = tx.QueryRowContext(ctx, `
-SELECT pending_tids[1:$1], attempts FROM animatrix_syoboi_refresh
-WHERE status = 'running' AND next_run_at <= now()
-FOR UPDATE SKIP LOCKED`, syoboiBatchSize).Scan(&tids, &attempts)
+SELECT job_id, pending_tids[1:$1], attempts FROM animatrix_syoboi_refresh
+WHERE status = 'running' AND next_run_at <= now()`, syoboiBatchSize).Scan(&jobID, &tids, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -139,21 +207,51 @@ FOR UPDATE SKIP LOCKED`, syoboiBatchSize).Scan(&tids, &attempts)
 		return err
 	}
 
-	metadata, err := h.fetchTitleBatch(ctx, tids)
+	metadata, fetchErr := h.fetchTitleBatch(ctx, tx, jobID, tids)
+	// Cancel and start can update the job while fetching. Only the same active job may apply data.
+	var currentStatus string
+	err = tx.QueryRowContext(ctx, `
+SELECT status FROM animatrix_syoboi_refresh WHERE job_id = $1 FOR UPDATE`, jobID).Scan(&currentStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		return err
+	}
+	if currentStatus != "running" {
+		var responseErr *syoboiStatusError
+		if errors.As(fetchErr, &responseErr) &&
+			(responseErr.status == http.StatusTooManyRequests || responseErr.status == http.StatusServiceUnavailable) {
+			// Honor a retry delay learned just as the user canceled.
+			_, err := tx.ExecContext(ctx, `
+UPDATE animatrix_syoboi_refresh
+SET next_run_at = GREATEST(next_run_at, clock_timestamp() + $2 * interval '1 second')
+WHERE job_id = $1`, jobID, responseErr.retryAfter.Seconds())
+			if err != nil {
+				return err
+			}
+			return tx.Commit()
 		}
-		log.Printf("fetch Syoboi title metadata (attempt %d): %v", attempts+1, err)
-		delay, retry := syoboiRefreshRetry(err, attempts)
+		return nil
+	}
+	if fetchErr != nil {
+		delay, retry := syoboiRefreshRetry(fetchErr, attempts)
+		addAttempt := 1
+		var responseErr *syoboiStatusError
+		if errors.As(fetchErr, &responseErr) && responseErr.deferred {
+			// An interactive lookup already learned the upstream retry time.
+			addAttempt = 0
+		} else {
+			log.Printf("fetch Syoboi title metadata (attempt %d): %v", attempts+1, fetchErr)
+		}
 		status := "failed"
-		if retry && attempts < 2 {
+		if retry && (addAttempt == 0 || attempts < 2) {
 			status = "running"
 		}
 		_, err := tx.ExecContext(ctx, `
 UPDATE animatrix_syoboi_refresh
-SET status = $1, attempts = attempts + 1,
-    next_run_at = clock_timestamp() + $2 * interval '1 second'`, status, delay.Seconds())
+SET status = $1, attempts = attempts + $3,
+    next_run_at = clock_timestamp() + $2 * interval '1 second'`, status, delay.Seconds(), addAttempt)
 		if err != nil {
 			return err
 		}
@@ -180,6 +278,9 @@ func syoboiRefreshRetry(err error, attempts int) (time.Duration, bool) {
 	delay := (15*time.Second)<<min(attempts, 2) + time.Duration(rand.IntN(6))*time.Second
 	var responseErr *syoboiStatusError
 	if errors.As(err, &responseErr) {
+		if responseErr.deferred {
+			return responseErr.retryAfter, true
+		}
 		return max(delay, responseErr.retryAfter), responseErr.status == http.StatusTooManyRequests || responseErr.status >= 500
 	}
 	var requestErr *url.Error
@@ -195,13 +296,21 @@ type syoboiTitleBatch struct {
 	comments   []string
 }
 
-func (h *syoboiHandler) fetchTitleBatch(ctx context.Context, tids []int64) (syoboiTitleBatch, error) {
+func (h *syoboiHandler) fetchTitleBatch(ctx context.Context, tx *sql.Tx, jobID int64, tids []int64) (syoboiTitleBatch, error) {
 	if err := h.acquireUpstream(ctx); err != nil {
 		return syoboiTitleBatch{}, err
 	}
 	defer h.releaseUpstream()
 	if err := h.waitForUpstream(ctx); err != nil {
 		return syoboiTitleBatch{}, err
+	}
+	var active bool
+	if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (SELECT 1 FROM animatrix_syoboi_refresh WHERE job_id = $1 AND status = 'running')`, jobID).Scan(&active); err != nil {
+		return syoboiTitleBatch{}, err
+	}
+	if !active {
+		return syoboiTitleBatch{}, context.Canceled
 	}
 	ids := make([]string, len(tids))
 	for i, tid := range tids {

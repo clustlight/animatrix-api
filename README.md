@@ -72,7 +72,9 @@ Animatrix API is a RESTful server for managing ABM archives.
 - `GET /v1/syoboi/titles?q={keyword}` searches up to 30 titles and returns `Titles` keyed by TID.
 - `GET /v1/syoboi/titles/{tid}` returns `Titles` with the requested title's metadata and comment.
 - `GET /v1/syoboi/titles/{tid}/programs?count={episode_number}` returns `Programs` keyed by PID and `SubTitles` keyed by TID and episode number.
+- Syoboi lookups return `429` when rate-limited and `503` when the upstream service is temporarily unavailable. Read `Retry-After` for the wait in seconds. Refresh status supplies `next_run_at` when the worker is waiting for its next attempt.
 - `POST /v1/syoboi/refresh` queues every linked TID for a metadata refresh. `GET /v1/syoboi/refresh` reports progress. The refresh fills missing title fields and imports explicit classifications and structured credits. It preserves manually managed catalog fields and leaves unknown classifications empty. The film category maps to the movie format. The OVA category also contains streaming releases and requires an explicit format in the description.
+- Each accepted start or resume opens a 10-minute cooldown shared by API replicas. Duplicate requests during a running job return its current state. Starts during the cooldown return `429` with `Retry-After` and `next_start_at`. Use `DELETE /v1/syoboi/refresh?job_id={job_id}` to cancel the selected job; updates already committed remain saved.
 
 ## Full-text search
 

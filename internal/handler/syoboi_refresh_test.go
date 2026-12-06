@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,7 +103,16 @@ INSERT INTO seasons VALUES
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(method, "/refresh", nil))
 		var got syoboiRefreshStatus
-		if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil || response.Code != code || got != want {
+		if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil || response.Code != code {
+			t.Fatalf("%s /refresh returned %d %s, want %d %+v", method, response.Code, response.Body, code, want)
+		}
+		if want.Status != "idle" {
+			if got.JobID != 1 || got.NextStartAt == nil || time.Until(*got.NextStartAt) < 9*time.Minute {
+				t.Fatalf("missing job ID or start cooldown: %+v", got)
+			}
+			got.JobID, got.NextStartAt = 0, nil
+		}
+		if got != want {
 			t.Fatalf("%s /refresh returned %d %s, want %d %+v", method, response.Code, response.Body, code, want)
 		}
 	}
@@ -112,6 +122,23 @@ INSERT INTO seasons VALUES
 	}
 	if err := h.refreshTitleBatch(ctx); err != nil {
 		t.Fatal(err)
+	}
+
+	// A due worker that shares a cooldown should reschedule without taking an attempt.
+	if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET next_run_at = now()"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.refreshTitleBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var attempts int
+	if err := db.QueryRowContext(ctx, "SELECT attempts FROM animatrix_syoboi_refresh").Scan(&attempts); err != nil || attempts != 1 {
+		t.Fatalf("attempts during cooldown = %d, %v", attempts, err)
+	}
+	waiting, err := h.titleRefreshStatus(ctx)
+	if err != nil || waiting.Status != "running" || waiting.Processed != 0 ||
+		waiting.NextRunAt == nil || time.Until(*waiting.NextRunAt) < time.Minute {
+		t.Fatalf("cooldown progress = %+v, %v", waiting, err)
 	}
 
 	// A new API process can resume the same job and observes the saved Retry-After.
@@ -171,5 +198,117 @@ FROM seasons ORDER BY id`)
 	}
 	if rows.Next() || rows.Err() != nil {
 		t.Fatal("unexpected rows after expected metadata")
+	}
+	t.Run("start cooldown and cancel during an upstream request", func(t *testing.T) {
+		testSyoboiRefreshCancellation(t, ctx, db)
+	})
+}
+
+func testSyoboiRefreshCancellation(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	permitResponse := sync.OnceFunc(func() { close(release) })
+	defer permitResponse()
+	worker := newSyoboiHandler(&http.Client{Transport: syoboiTransportFunc(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-release:
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			"TID,TitleYomi,TitleEN,ShortTitle,Cat,Comment\n1234,,,捨てる変更,0,\n"))}, nil
+	})})
+	worker.db = db
+	cancelAPI := newSyoboiHandler(nil)
+	cancelAPI.db = db
+	router := cancelAPI.routes()
+
+	call := func(method, path string, code int) (syoboiRefreshStatus, http.Header) {
+		t.Helper()
+		requestCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, nil).WithContext(requestCtx))
+		var status syoboiRefreshStatus
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil || rec.Code != code {
+			t.Fatalf("%s %s returned %d %s (%v), expected %d", method, path, rec.Code, rec.Body, err, code)
+		}
+		return status, rec.Header()
+	}
+	advance := func() {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET next_start_at = now(), next_run_at = now()"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	completed, header := call(http.MethodPost, "/refresh", http.StatusTooManyRequests)
+	if completed.JobID != 1 || completed.Status != "completed" || header.Get("Retry-After") == "" {
+		t.Fatalf("completed job cooldown = %+v (%v)", completed, header)
+	}
+	advance()
+	first, _ := call(http.MethodPost, "/refresh", http.StatusAccepted)
+	duplicate, _ := call(http.MethodPost, "/refresh", http.StatusAccepted)
+	if first.JobID != 2 || first.Status != "running" || duplicate.JobID != first.JobID ||
+		first.NextStartAt == nil || duplicate.NextStartAt == nil || !duplicate.NextStartAt.Equal(*first.NextStartAt) {
+		t.Fatalf("duplicate start changed the job or cooldown: %+v, %+v", first, duplicate)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE seasons SET season_short_title = '' WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	workerDone := make(chan error, 1)
+	go func() { workerDone <- worker.refreshTitleBatch(ctx) }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not reach the upstream request")
+	}
+	if err := cancelAPI.refreshTitleBatch(ctx); err != nil {
+		t.Fatal("another replica should skip the running batch:", err)
+	}
+	canceled, _ := call(http.MethodDelete, "/refresh?job_id=2", http.StatusOK)
+	if canceled.Status != "canceled" || canceled.Processed != 0 || canceled.NextStartAt == nil ||
+		!canceled.NextStartAt.Equal(*first.NextStartAt) {
+		t.Fatalf("cancellation while fetching: %+v", canceled)
+	}
+	call(http.MethodPost, "/refresh", http.StatusTooManyRequests)
+
+	advance()
+	replacement, _ := call(http.MethodPost, "/refresh", http.StatusAccepted)
+	if replacement.JobID != 3 {
+		t.Fatalf("replacement job: %+v", replacement)
+	}
+	permitResponse()
+	select {
+	case err := <-workerDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not discard the canceled response")
+	}
+	var shortTitle string
+	if err := db.QueryRowContext(ctx, "SELECT season_short_title FROM seasons WHERE id = 1").Scan(&shortTitle); err != nil || shortTitle != "" {
+		t.Fatalf("canceled worker changed the season: %q, %v", shortTitle, err)
+	}
+	if current, _ := call(http.MethodGet, "/refresh", http.StatusOK); current.JobID != replacement.JobID || current.Status != "running" || current.Processed != 0 {
+		t.Fatalf("canceled worker changed the replacement job: %+v", current)
+	}
+	if current, _ := call(http.MethodDelete, "/refresh?job_id=2", http.StatusConflict); current.Status != "running" || current.JobID != replacement.JobID {
+		t.Fatalf("stale cancellation changed the current job: %+v", current)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE animatrix_syoboi_refresh SET next_run_at = now() + interval '20 minutes'"); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := call(http.MethodDelete, "/refresh?job_id=3", http.StatusOK)
+	if waiting.Status != "canceled" {
+		t.Fatalf("cancellation while waiting: %+v", waiting)
+	}
+	// The worker still skips the stopped job after the upstream wait has passed.
+	advance()
+	if err := worker.refreshTitleBatch(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
